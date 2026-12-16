@@ -6,9 +6,30 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // User-specific data - allow access only to the document owner
-    match /users/{userId}/{document=**} {
-      allow create, read, write: if request.auth != null && request.auth.uid == userId;
+    match /users/{userId} {
+      function isOwner() {
+        return request.auth != null && request.auth.uid == userId;
+      }
+
+      // An API key is a Firebase Auth account of its own. The owner grants it a scope by writing
+      // users/{userId}/apiKeys/{keyUid}; deleting that grant revokes the key on its next request.
+      function hasReadKeyGrant() {
+        let grantPath = /databases/$(database)/documents/users/$(userId)/apiKeys/$(request.auth.uid);
+        return request.auth != null
+          && exists(grantPath)
+          && get(grantPath).data.scopes.hasAll(['read']);
+      }
+
+      // Everything a user keeps, their API key grants included: the owner alone reads and writes it.
+      match /{document=**} {
+        allow read, write: if isOwner();
+      }
+
+      // A read-scoped key may fetch the user's data documents one at a time, and nothing else:
+      // no writes, no listing, and no access to the grants themselves.
+      match /data/{dataDocId} {
+        allow get: if hasReadKeyGrant();
+      }
     }
   }
 }

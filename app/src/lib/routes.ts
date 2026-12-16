@@ -5,6 +5,7 @@ export const ROUTES = {
   LUX_DEVICES: '/app/lux-devices',
   ASSESSMENT: '/app/assessment',
   RESULTS: '/app/results',
+  API_KEYS: '/app/api-keys',
   ADMIN: '/app/admin',
   LOGIN: '/login',
   SIGNUP: '/signup',

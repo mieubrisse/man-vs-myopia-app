@@ -20,8 +20,11 @@ analytics.app.automaticDataCollectionEnabled = true;
 export const db = getFirestore(app);
 export const auth = getAuth(app);
 
-if (process.env.NODE_ENV === 'development') {
+export const IS_USING_EMULATORS = process.env.NODE_ENV === 'development';
+export const AUTH_EMULATOR_URL = 'http://127.0.0.1:9099';
+
+if (IS_USING_EMULATORS) {
   console.log('Using local emulator');
   connectFirestoreEmulator(db, '127.0.0.1', 8080);
-  connectAuthEmulator(auth, 'http://127.0.0.1:9099');
+  connectAuthEmulator(auth, AUTH_EMULATOR_URL);
 }

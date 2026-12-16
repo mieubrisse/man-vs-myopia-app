@@ -5,7 +5,7 @@ APP_DIRPATH := app
 # npm ci rewrites this file, so dependencies reinstall only when the lockfile changes.
 NODE_MODULES_STAMP_FILEPATH := $(APP_DIRPATH)/node_modules/.package-lock.json
 
-.PHONY: setup hooks check test build
+.PHONY: setup hooks check test test-rules build
 
 setup: $(NODE_MODULES_STAMP_FILEPATH) hooks
 
@@ -24,6 +24,11 @@ check: setup
 
 test: setup
 	npm --prefix $(APP_DIRPATH) test
+
+# firestore.rules and scripts/read-acuity-history.sh against the Firebase emulators. Needs Java 21,
+# curl and jq; CI's `rules` job runs it.
+test-rules: setup
+	npm --prefix $(APP_DIRPATH) run test:rules
 
 build: setup
 	npm --prefix $(APP_DIRPATH) run build

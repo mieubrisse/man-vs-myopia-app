@@ -52,3 +52,25 @@ jobs:
       - name: make check
         if: steps.scope.outputs.is_relevant == 'true'
         run: make check
+
+  # Not required by the ruleset: proves firestore.rules and scripts/read-acuity-history.sh against
+  # the Firebase emulators, which need Java. It runs on every change, since the rules it tests ship
+  # by hand rather than on merge (AGENTS.md, "Firestore rules do not deploy on merge").
+  rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: make test-rules
+        run: make test-rules

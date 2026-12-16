@@ -26,6 +26,7 @@ vi.mock('./lib/AuthContext', () => ({
 // Signed-in pages load data on mount; these tests are about which page the router picks.
 vi.mock('./pages/HomePage', () => ({ default: () => <div>home page</div> }));
 vi.mock('./pages/AdminUserDataManagement.tsx', () => ({ default: () => <div>admin page</div> }));
+vi.mock('./pages/ApiKeysPage.tsx', () => ({ default: () => <div>api keys page</div> }));
 
 const LocationProbe: React.FC = () => <div data-testid="pathname">{useLocation().pathname}</div>;
 
@@ -54,6 +55,16 @@ describe('AppRoutes', () => {
   it('shows the admin page to a signed-in user', () => {
     expect(renderAt(ROUTES.ADMIN, SIGNED_IN_USER)).toBe(ROUTES.ADMIN);
     expect(screen.getByText('admin page')).toBeTruthy();
+  });
+
+  it('sends a signed-out visitor at the API keys page to login', () => {
+    expect(renderAt(ROUTES.API_KEYS, null)).toBe(ROUTES.LOGIN);
+    expect(screen.queryByText('api keys page')).toBeNull();
+  });
+
+  it('shows the API keys page to a signed-in user', () => {
+    expect(renderAt(ROUTES.API_KEYS, SIGNED_IN_USER)).toBe(ROUTES.API_KEYS);
+    expect(screen.getByText('api keys page')).toBeTruthy();
   });
 
   it('sends a signed-out visitor at an unknown path to login', () => {
