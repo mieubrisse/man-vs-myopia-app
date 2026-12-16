@@ -2,7 +2,6 @@
  * Proves, against the Firestore and Auth emulators, what an API key can and cannot do.
  * Run with `make test-rules` (needs Java); `npm test` skips this directory.
  */
-import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -38,50 +37,22 @@ import {
   generateSecret,
   principalEmailForKeyId,
 } from '../src/lib/ApiKeyFormat';
+import {
+  authEmulatorUrl,
+  firestoreEmulatorHostAndPort,
+  PROJECT_ID,
+  runReader as runReaderWithKeyFile,
+  sampleUserData,
+} from './emulatorHelpers';
 
 const TESTS_DIRPATH = dirname(fileURLToPath(import.meta.url));
-const PROJECT_ID = 'demo-man-vs-myopia';
 const OWNER_UID = 'ownerUid';
 const OTHER_UID = 'otherUid';
 const KEY_UID = 'keyPrincipalUid';
 const STRANGER_UID = 'strangerUid';
 
-const USER_DATA = {
-  userId: OWNER_UID,
-  testResults: [
-    {
-      leftEye: {
-        logMARScore: 0.1,
-        correctLetters: 18,
-        totalLetters: 20,
-        attemptedLetters: 20,
-        completedTimestamp: 1765000000000,
-        startedTimestamp: 1764999900000,
-      },
-      rightEye: {
-        logMARScore: -0.04,
-        correctLetters: 19,
-        totalLetters: 20,
-        attemptedLetters: 20,
-        completedTimestamp: 1765000100000,
-        startedTimestamp: 1765000000000,
-      },
-      viewingConfigurationName: 'Desk',
-      distanceCentimeters: 300,
-      pixelsPerCm: 37.8,
-      notes: 'morning',
-    },
-  ],
-};
+const USER_DATA = sampleUserData(OWNER_UID);
 const READ_GRANT = { name: 'Claude', scopes: ['read'], keyId: 'abc', createdTimestamp: 1 };
-
-const requireEnv = (name: string): string => {
-  const value = process.env[name];
-  if (!value) {
-    throw new Error(`${name} is unset: run these tests through 'make test-rules'`);
-  }
-  return value;
-};
 
 let testEnv: RulesTestEnvironment;
 
@@ -205,7 +176,6 @@ describe('anyone else', () => {
  * scripts/read-acuity-history.sh through the Auth and Firestore REST APIs.
  */
 describe('scripts/read-acuity-history.sh', () => {
-  const READER_SCRIPT_FILEPATH = resolve(TESTS_DIRPATH, '../../scripts/read-acuity-history.sh');
   let ownerApp: FirebaseApp;
   let mintingApp: FirebaseApp;
   let keyDirpath: string;
@@ -213,24 +183,12 @@ describe('scripts/read-acuity-history.sh', () => {
   let ownerUid: string;
   let principalUid: string;
 
-  const runReader = () =>
-    spawnSync('bash', [READER_SCRIPT_FILEPATH], {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        MVM_API_KEY_FILEPATH: keyFilepath,
-        MVM_PROJECT_ID: PROJECT_ID,
-        MVM_AUTH_BASE_URL: `http://${requireEnv('FIREBASE_AUTH_EMULATOR_HOST')}/identitytoolkit.googleapis.com`,
-        MVM_FIRESTORE_BASE_URL: `http://${requireEnv('FIRESTORE_EMULATOR_HOST')}`,
-      },
-    });
+  const runReader = () => runReaderWithKeyFile(keyFilepath);
 
   const firebaseAppNamed = (name: string) => {
     const firebaseApp = initializeApp({ projectId: PROJECT_ID, apiKey: 'emulator' }, name);
     const firebaseAuth = initializeAuth(firebaseApp, { persistence: inMemoryPersistence });
-    connectAuthEmulator(firebaseAuth, `http://${requireEnv('FIREBASE_AUTH_EMULATOR_HOST')}`, {
-      disableWarnings: true,
-    });
+    connectAuthEmulator(firebaseAuth, authEmulatorUrl(), { disableWarnings: true });
     return { firebaseApp, firebaseAuth };
   };
 
@@ -244,14 +202,14 @@ describe('scripts/read-acuity-history.sh', () => {
     );
     ownerUid = ownerCredential.user.uid;
     const ownerFirestore = getFirestore(ownerApp);
-    const [firestoreHost, firestorePort] = requireEnv('FIRESTORE_EMULATOR_HOST').split(':');
-    connectFirestoreEmulator(ownerFirestore, firestoreHost, Number(firestorePort));
+    connectFirestoreEmulator(ownerFirestore, ...firestoreEmulatorHostAndPort());
     await setDoc(doc(ownerFirestore, 'users', ownerUid, 'data', 'userData'), {
       ...USER_DATA,
       userId: ownerUid,
     });
 
-    // Minted as ApiKeyStorage.createReadOnlyKey does: a principal, then the owner's grant.
+    // Minted by hand, the shape ApiKeyStorage.createReadOnlyKey produces (apiKeyStorage.test.ts
+    // drives that code itself), so these cases can reach the principal and grant directly.
     const keyId = generateKeyId();
     const secret = generateSecret();
     const minting = firebaseAppNamed(`minting-${crypto.randomUUID()}`);
