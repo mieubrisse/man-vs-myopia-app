@@ -73,6 +73,8 @@ export class ApiKeyStorage {
     const ownerUid = getOwnerUid();
     const keyId = generateKeyId();
     const secret = generateSecret();
+    // Format first: a uid the key cannot carry must fail before a principal and grant exist.
+    const apiKey = formatApiKey({ ownerUid, keyId, secret });
     const principalUid = await createKeyPrincipal(principalEmailForKeyId(keyId), secret);
     const grant: ApiKeyGrant = {
       name,
@@ -81,7 +83,7 @@ export class ApiKeyStorage {
       createdTimestamp: Date.now(),
     };
     await setDoc(doc(apiKeysCollection(ownerUid), principalUid), grant);
-    return formatApiKey({ ownerUid, keyId, secret });
+    return apiKey;
   }
 
   static async listKeys(): Promise<ApiKeyListing[]> {

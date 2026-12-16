@@ -27,6 +27,13 @@ if [[ ! -r "${api_key_filepath}" ]]; then
     exit 1
 fi
 
+# GNU stat, then BSD/macOS stat.
+api_key_file_mode="$(stat -c '%a' "${api_key_filepath}" 2>/dev/null || stat -f '%Lp' "${api_key_filepath}")"
+if [[ ! "${api_key_file_mode}" =~ ^[0-7]?[0-7]00$ ]]; then
+    echo "ERROR: '${api_key_filepath}' has mode ${api_key_file_mode}; others could read the key. Run: chmod 600 '${api_key_filepath}'" >&2
+    exit 1
+fi
+
 api_key="$(tr -d '[:space:]' < "${api_key_filepath}")"
 if [[ ! "${api_key}" =~ ${API_KEY_PATTERN} ]]; then
     # Never echo the value: a malformed key may still be most of a real one.

@@ -3,7 +3,7 @@
  * Run with `make test-rules` (needs Java); `npm test` skips this directory.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -311,5 +311,13 @@ describe('scripts/read-acuity-history.sh', () => {
     const result = runReader();
     expect(result.status).not.toBe(0);
     expect(result.stderr).not.toContain('secret-looking');
+  });
+
+  it('refuses a key file that others can read', () => {
+    chmodSync(keyFilepath, 0o644);
+    const result = runReader();
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('chmod 600');
+    expect(result.stdout).toBe('');
   });
 });
