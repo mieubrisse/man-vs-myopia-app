@@ -106,6 +106,17 @@ const HomePage: React.FC = () => {
               <p>Begin the LogMAR vision assessment with speech recognition</p>
             </div>
           </button>
+
+          <button
+            className="home-option api-keys-option double-span"
+            onClick={() => navigate(ROUTES.API_KEYS)}
+          >
+            <div className="option-icon">🔑</div>
+            <div className="option-content">
+              <h3>API Keys</h3>
+              <p>Let a program read your results with a read-only key</p>
+            </div>
+          </button>
         </div>
       </Card>
     </PageLayout>

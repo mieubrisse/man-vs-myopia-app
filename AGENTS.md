@@ -7,10 +7,13 @@ A Vite + React + TypeScript single-page app for measuring visual acuity at home;
 - `app/`: all code and its tooling (`package.json`, `package-lock.json`, strict `tsconfig`, ESLint, Prettier).
   - `app/src/lib/UserLogMARGuessingEngine.ts`: the QUEST+ acuity estimator.
   - `app/src/firebase.ts`: Firebase client config; `npm run dev` points it at the local emulators.
+  - `app/src/lib/ApiKeyFormat.ts`, `app/src/lib/ApiKeyStorage.ts`, `app/src/pages/ApiKeysPage.tsx` (`/app/api-keys`): user-created, scoped API keys. Each key is a Firebase Auth account of its own; its secret lives only there. What it may do is the grant doc `users/{owner}/apiKeys/{keyUid}`, enforced in `firestore.rules`; deleting the grant revokes the key.
   - `app/firestore.rules`, `app/firestore.indexes.json`: Firestore config. **Not deployed by merging**; see below.
+  - `app/rules-tests/`, `app/vitest.rules.config.ts`: tests of the rules and of the reader script against the Firebase emulators.
 - `.github/workflows/`: `ci.yml` (the `check` job), `firestore-rules-gate.yml` (the `firestore-rules` job), `verify-production.yml` (post-merge deploy check).
 - `.github/rulesets/main.json`: the ruleset that protects `main`, as exported JSON.
 - `scripts/verify-production-deploy.sh`: proves production serves a given build.
+- `scripts/read-acuity-history.sh`: how an agent reads the owner's acuity history with a read-only API key held in a file. It repeats the key format from `ApiKeyFormat.ts` in bash; change the two together.
 - `docs/`, `laboratory-config/`: images and reference notes, no code.
 - Legacy, not on any live path: `.devcontainer/`, `database/init.sql` and `app/run-dev.sh` (from a Postgres era), `app/cloudbuild.yaml` and the `hosting` block of `app/firebase.json` (Firebase Hosting, torn down 2026-10-31). Do not read them as how anything runs today.
 
@@ -21,6 +24,7 @@ Everything goes through the root `Makefile`, and CI runs the same targets:
 - `make setup`: `npm ci` in `app/` (only when `package-lock.json` changed) and points `core.hooksPath` at `.githooks/`.
 - `make check`: format check, lint, unit tests, typecheck and production build. This is exactly what the required `check` job runs. Lint warnings pass; errors fail.
 - `make test`, `make build`: the single steps.
+- `make test-rules`: runs `app/rules-tests/` inside the Firebase emulators (needs Java 21, curl and jq) under the demo project `demo-man-vs-myopia`, so it cannot reach production. `make check` and `make test` leave it out; CI's `rules` job runs it on every PR, but the ruleset does not require that job.
 
 `npm --prefix app run format` fixes formatting. The `pre-push` hook runs `make check`; `git push --no-verify` skips it, CI does not. Hooks and targets work from any git worktree; Claude Code's worktrees go under `.claude/worktrees/`, which is ignored.
 
@@ -49,6 +53,8 @@ npx firebase-tools deploy --only firestore:rules,firestore:indexes --project myo
 ```
 
 The same deploy is two REST calls against `firebaserules.googleapis.com` (create a ruleset, then point the `cloud.firestore` release at it): https://firebase.google.com/docs/reference/rules/rest.
+
+Since nothing required tests the rules, a PR that changes `app/firestore.rules` gets a passing `make test-rules` before it goes to Kevin, with a test in `app/rules-tests/` for whatever access it grants or removes.
 
 A push that changes either file after the label was added removes the label and fails the check, so the deploy always matches what merges. Nothing yet compares the live rules with `main`: if a labelled PR is abandoned, redeploy `main`'s rules by hand.
 

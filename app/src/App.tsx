@@ -13,6 +13,7 @@ import ProtectedRoute from './components/layout/ProtectedRoute.tsx';
 import SignupPage from './pages/SignupPage.tsx';
 import LuxDevicesPage from './pages/LuxDevicesPage.tsx';
 import AdminPage from './pages/AdminUserDataManagement.tsx';
+import ApiKeysPage from './pages/ApiKeysPage.tsx';
 
 export const AppRoutes: React.FC = () => {
   return (
@@ -71,6 +72,14 @@ export const AppRoutes: React.FC = () => {
         element={
           <ProtectedRoute>
             <ResultsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path={ROUTES.API_KEYS}
+        element={
+          <ProtectedRoute>
+            <ApiKeysPage />
           </ProtectedRoute>
         }
       />
