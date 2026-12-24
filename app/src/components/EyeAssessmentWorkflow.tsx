@@ -6,6 +6,7 @@ import LuxDeviceSelectionScreen from './assessmentWorkflow/LuxDeviceSelectionScr
 import {
   type Eye,
   EyeDataStorage,
+  type EyeTestMeasurement,
   type EyeTestResult,
   type LuxDevice,
   type VisionTest,
@@ -91,12 +92,7 @@ const EyeAssessmentWorkflow: React.FC<EyeAssessmentWorkflowProps> = ({ createGue
     state: 'configSelection',
   });
 
-  const handleLeftEyeComplete = (results: {
-    logMARScore: number;
-    correctLetters: number;
-    totalLetters: number;
-    attemptedLetters: number;
-  }) => {
+  const handleLeftEyeComplete = (results: EyeTestMeasurement) => {
     if (workflowState.state !== 'leftEyeTest') {
       throw new Error('Cannot complete left eye when not running test');
     }
@@ -116,12 +112,7 @@ const EyeAssessmentWorkflow: React.FC<EyeAssessmentWorkflowProps> = ({ createGue
     });
   };
 
-  const handleRightEyeComplete = async (results: {
-    logMARScore: number;
-    correctLetters: number;
-    totalLetters: number;
-    attemptedLetters: number;
-  }) => {
+  const handleRightEyeComplete = async (results: EyeTestMeasurement) => {
     if (workflowState.state !== 'rightEyeTest') {
       throw new Error('Cannot complete right eye when not running test');
     }

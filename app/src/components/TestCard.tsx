@@ -122,6 +122,14 @@ const EyeResultDisplay: React.FC<EyeResultDisplayProps> = ({ eye, eyeName }) => 
             </div>
           </div>
           <div className="eye-details">
+            {eye.intervalLowerBound !== undefined && eye.intervalUpperBound !== undefined && (
+              <div className="detail-row">
+                <span className="detail-label">95% interval:</span>
+                <span className="detail-value">
+                  {eye.intervalLowerBound.toFixed(3)} to {eye.intervalUpperBound.toFixed(3)}
+                </span>
+              </div>
+            )}
             <div className="detail-row">
               <span className="detail-label">Accuracy:</span>
               <span className="detail-value">

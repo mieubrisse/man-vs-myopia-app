@@ -5,7 +5,8 @@ A Vite + React + TypeScript single-page app for measuring visual acuity at home;
 ## Where things live
 
 - `app/`: all code and its tooling (`package.json`, `package-lock.json`, strict `tsconfig`, ESLint, Prettier).
-  - `app/src/lib/UserLogMARGuessingEngine.ts`: the QUEST+ acuity estimator.
+  - `app/src/lib/UserLogMARGuessingEngine.ts`: the QUEST+ estimator of acuity and of the psychometric slope (beta).
+  - `app/src/lib/AssessmentStopping.ts`: the rule that ends an eye's test.
   - `app/src/firebase.ts`: Firebase client config; `npm run dev` points it at the local emulators.
   - `app/src/lib/ApiKeyFormat.ts`, `app/src/lib/ApiKeyStorage.ts`, `app/src/pages/ApiKeysPage.tsx` (`/app/api-keys`): user-created, scoped API keys. Each key is a Firebase Auth account of its own; its secret lives only there. What it may do is the grant doc `users/{owner}/apiKeys/{keyUid}`, enforced in `firestore.rules`; deleting the grant revokes the key.
   - `app/firestore.rules`, `app/firestore.indexes.json`: Firestore config. **Not deployed by merging**; see below.
@@ -28,7 +29,7 @@ Everything goes through the root `Makefile`, and CI runs the same targets:
 
 `npm --prefix app run format` fixes formatting. The `pre-push` hook runs `make check`; `git push --no-verify` skips it, CI does not. Hooks and targets work from any git worktree; Claude Code's worktrees go under `.claude/worktrees/`, which is ignored.
 
-Unit tests are Vitest files beside the code (`*.test.ts`). Two QUEST+ tests in `app/src/lib/UserLogMARGuessingEngine.test.ts` derive their expected values in comments, assuming the engine's hardcoded beta (80 per LogMAR) and lambda (0.01); if either is retuned, re-derive the expectations the same way instead of pasting in the engine's new output.
+Unit tests are Vitest files beside the code (`*.test.ts`). Two QUEST+ tests in `app/src/lib/UserLogMARGuessingEngine.test.ts` derive their expected values in comments, assuming the engine's beta grid and lambda (0.01); if either changes, re-derive the expectations independently, as those comments show, instead of pasting in the engine's new output.
 
 To click through the app locally: `npx firebase-tools emulators:start` in `app/` (needs Java; never install `firebase-tools` globally), then `npm --prefix app run dev`.
 
