@@ -5,6 +5,7 @@ import {
   calculateLikelihoods,
   proposeNextTrialLogMARThousandths,
 } from './UserLogMARGuessingEngine';
+import { createRandom } from './SeededRandom.testHelper';
 import { calculateShannonEntropy } from './UserLogMARGuessingEngine';
 import { MAXIMUM_LETTERS_PER_EYE } from './AssessmentStopping';
 
@@ -495,17 +496,7 @@ describe('UserLogMARGuessingEngine', () => {
     describe('with simulated users whose slope it is not told', () => {
       const NUM_USERS = 60;
       const LETTERS_PER_ROW = 3;
-
-      // Mulberry32: a small seeded generator, so that the simulated users answer the same way on every run
-      function createRandom(seed: number): () => number {
-        let state = seed;
-        return () => {
-          state = (state + 0x6d2b79f5) | 0;
-          let t = Math.imul(state ^ (state >>> 15), 1 | state);
-          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-        };
-      }
+      const SIMULATION_TIMEOUT_MILLIS = 60_000; // They take seconds, and longer on a busy machine
 
       function simulateUsers(trueBetaPerLogMAR: number) {
         const random = createRandom(434);
@@ -549,17 +540,25 @@ describe('UserLogMARGuessingEngine', () => {
       }
 
       // An engine that assumed a slope of 80 had this user's acuity inside its interval 35% of the time
-      it('has their acuity inside its 95% interval when the slope is shallow, and finds it shallow', () => {
-        const { fractionInsideInterval, medianBeta } = simulateUsers(14);
-        expect(fractionInsideInterval).toBeGreaterThanOrEqual(0.88);
-        expect(medianBeta).toBeLessThan(25);
-      });
+      it(
+        'has their acuity inside its 95% interval when the slope is shallow, and finds it shallow',
+        () => {
+          const { fractionInsideInterval, medianBeta } = simulateUsers(14);
+          expect(fractionInsideInterval).toBeGreaterThanOrEqual(0.88);
+          expect(medianBeta).toBeLessThan(25);
+        },
+        SIMULATION_TIMEOUT_MILLIS
+      );
 
-      it('has their acuity inside its 95% interval when the slope is steep, and finds it steep', () => {
-        const { fractionInsideInterval, medianBeta } = simulateUsers(80);
-        expect(fractionInsideInterval).toBeGreaterThanOrEqual(0.88);
-        expect(medianBeta).toBeGreaterThan(40);
-      });
+      it(
+        'has their acuity inside its 95% interval when the slope is steep, and finds it steep',
+        () => {
+          const { fractionInsideInterval, medianBeta } = simulateUsers(80);
+          expect(fractionInsideInterval).toBeGreaterThanOrEqual(0.88);
+          expect(medianBeta).toBeGreaterThan(40);
+        },
+        SIMULATION_TIMEOUT_MILLIS
+      );
     });
   });
 });

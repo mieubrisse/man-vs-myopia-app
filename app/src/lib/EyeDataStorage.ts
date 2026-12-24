@@ -16,6 +16,8 @@ export const EyeTestResultSchema = z.object({
   intervalLowerBound: z.number().optional(), // The 95% confidence interval around logMARScore
   intervalUpperBound: z.number().optional(),
   slopePerLogMAR: z.number().optional(), // The engine's estimate of the psychometric slope
+  // Every answer, in order. The eye's next test starts from the slope these show (SlopeHistory.ts)
+  letterAnswers: z.array(z.object({ logMAR: z.number(), isCorrect: z.boolean() })).optional(),
 });
 
 export const VisionTestSchema = z.object({
@@ -202,13 +204,5 @@ export class EyeDataStorage {
     } catch (error) {
       console.error('Error clearing all test data:', error);
     }
-  }
-
-  /**
-   * Get the most recent LogMAR score for a specific eye
-   */
-  static async getLatestLogMAR(eye: Eye): Promise<number | null> {
-    const eyeData = await this.getEyeData(eye);
-    return eyeData.length > 0 ? eyeData[0].logMARScore : null;
   }
 }
