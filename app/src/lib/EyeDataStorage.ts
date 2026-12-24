@@ -12,6 +12,10 @@ export const EyeTestResultSchema = z.object({
   attemptedLetters: z.number(),
   completedTimestamp: z.number(),
   startedTimestamp: z.number(),
+  // Absent from tests taken before the engine estimated the slope (2026-12)
+  intervalLowerBound: z.number().optional(), // The 95% confidence interval around logMARScore
+  intervalUpperBound: z.number().optional(),
+  slopePerLogMAR: z.number().optional(), // The engine's estimate of the psychometric slope
 });
 
 export const VisionTestSchema = z.object({
@@ -38,6 +42,8 @@ export const UserDataSchema = z.object({
 
 export type LuxDevice = z.infer<typeof LuxDeviceSchema>;
 export type EyeTestResult = z.infer<typeof EyeTestResultSchema>;
+/** What the test itself measures, before the workflow adds when it was taken */
+export type EyeTestMeasurement = Omit<EyeTestResult, 'startedTimestamp' | 'completedTimestamp'>;
 export type VisionTest = z.infer<typeof VisionTestSchema>;
 export type UserData = z.infer<typeof UserDataSchema>;
 

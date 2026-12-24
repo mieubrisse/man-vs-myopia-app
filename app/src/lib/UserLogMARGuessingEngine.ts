@@ -3,21 +3,27 @@
 // - Output, for proposing logMAR sizes
 const MAXIMUM_LOGMAR_PRECISION: number = 1000;
 
-// This is the slope at alpha (the point where the user's guess probability crosses 0.5 in the underlying sigmoid function)
-// ChatGPT says "High-contrast Sloan letters, fovea, adult observers → β ≈ 10 – 15 for the logistic form we've been using"
-// TODO Derive this value independently from user observation, preferably taking into account light/contrast levels as well
-/*
-  This is important because according to ChatGPT:
+// The slopes (beta, per LogMAR) the engine considers possible, in steps of a factor of sqrt(2) from 5 to 113. A test
+// starts out believing each equally likely, and learns from the answers which fit, alongside alpha.
+//
+// Nobody has measured this user's slope, and individual slopes "varied widely" in fits of Landolt C results
+// (https://pubmed.ncbi.nlm.nih.gov/17219125/), so the slope is estimated and not assumed. What that buys is an honest
+// confidence interval: the same study found no gain in the acuity estimate itself. The range covers:
+// - 7, what the Freiburg acuity test (FrACT) uses for its error bars, in this same logistic form per LogMAR, chosen to
+//   match test-retest variability (gSlopeCI95 in https://github.com/michaelbach/FrACT10/blob/main/Globals.j)
+// - 80, the fixed value this engine assumed until 2026-12
+// A fixed slope that is steeper than the user's real one makes the confidence interval far too narrow: in simulation,
+// an engine fixed at 80 testing a user whose slope is 14 had the true acuity inside its 95% interval 35% of the time.
+const SHALLOWEST_BETA_PER_LOGMAR = 5;
+const NUM_BETAS = 10;
+const BETAS_PER_LOGMAR_THOUSANDTH: number[] = Array.from(
+  { length: NUM_BETAS },
+  (_, idx) => (SHALLOWEST_BETA_PER_LOGMAR * Math.pow(2, idx / 2)) / MAXIMUM_LOGMAR_PRECISION
+);
 
-  "Going from photopic high-contrast to mesopic or low-contrast letters reduces β by 25-50 %. Mesopic/low-contrast acuity papers consistently find gentler slopes"
-  https://pubmed.ncbi.nlm.nih.gov/28211180/
-  https://journals.lww.com/optvissci/abstract/2015/05000/determinants_and_standardization_of_mesopic_visual.8.aspx
-
-  "Tumbling-E and Landolt-C are usually 10-20 % flatter than 10-AFC Sloan because of higher guess rate and stimulus confusions."
-
-  https://www.researchgate.net/publication/12066925_The_Slope_of_the_Psychometric_Function_for_Bailey-Lovie_Letter_Charts_Defocus_Effects_and_Implications_for_Modeling_Letter-By-Letter_Scores
-  */
-const LOGISTIC_PSYCHOMETRIC_BETA_LOGMAR_THOUSANDTHS: number = 0.08; // TODO determine this dynamically
+function sumVector(vector: number[]): number {
+  return vector.reduce((sum, value) => sum + value, 0);
+}
 
 function normalizeVector(vector: number[]): number[] {
   const sum = vector.reduce((prevVal, curr) => prevVal + curr, 0);
@@ -69,109 +75,89 @@ export function calculateLogisticPsychometric(
 }
 
 /**
- * Updates the probabilities of any given alpha being the true alpha given the user's performance
- * on a letter identification task.
+ * Weighs each (alpha, beta) pair by how well it predicted the user's performance on a letter identification task.
  *
  * @param testedLogMARThousandths The LogMAR value (in thousandths) of the symbol the user read (also known as tau, 𝝉)
  * @param gotCorrect Whether the user correctly identified the letter
- * @param allAlphaLogMARThousandths A vector of all the LogMAR thousandths of each alpha
- * @param alphaPriors The probability that any given alpha is correct (prior)
- * @param betaLogMARThousandths Psychometric beta, in thousands of LogMAR
+ * @param alphaLogMARThousandths All the alphas under consideration, in thousandths of LogMAR
+ * @param betasPerLogMARThousandth All the betas under consideration, per thousandth of LogMAR
+ * @param priors priors[a][b] is the probability that alpha number a and beta number b are the user's
  * @param gamma Psychometric gamma (guess rate)
- * @param lambda Psychometric lambda (guess rate)
- * @returns A vector of the posterior probabilities for each alpha
+ * @param lambda Psychometric lambda (lapse rate)
+ * @returns The posterior of each pair, in the shape of the priors. **Not normalized:** the sum of all of them is the
+ * probability, given the priors, of the user answering as they did.
  */
-export function calculateAlphaLikelihoods(
+export function calculateLikelihoods(
   testedLogMARThousandths: number,
   gotCorrect: boolean,
-  allAlphaLogMARThousandths: number[],
-  alphaPriors: number[],
-  betaLogMARThousandths: number,
-  gamma: number,
-  lambda: number
-): number[] {
-  const alphaLikelihoods = new Array<number>();
-
-  /*
-  // right before you call Math.exp in pHit():
-  const firstAlphaTh = allAlphaLogMARThousandths[0];
-  console.log(
-    `DEBUG: tauTh = ${testedLogMARThousandths}, alphaTh[0] = ${firstAlphaTh}`,
-    `Δ = ${testedLogMARThousandths - firstAlphaTh}`,
-    `βΔ = ${
-      LOGISTIC_PSYCHOMETRIC_BETA_LOGMAR_THOUSANDTHS * (testedLogMARThousandths - firstAlphaTh)
-    }`
-  );
-  */
-
-  // To update our priors, we:
-  // 1. Iterate over each alpha in the priors grid, and calculate Ψ(alpha, logMARTested) to see what the psychometric
-  //  function has to say about the likelihood of the user getting it right.
-  // 2. Compare what that alpha says about the likelihood of getting it right vs whether the user actually got it right
-  // 3. Update the likelihood of that alpha based on how close/far the Ψ(alpha, logMARTested) was to the user's actual result
-  for (const [idx, alphaLogMARThousandths] of allAlphaLogMARThousandths.entries()) {
-    const alphaProbability = alphaPriors[idx];
-
-    // This is the likelihood of the user getting it correct at the given alpha & tested LogMAR size
-    const probUserCorrectAtAlpha = calculateLogisticPsychometric(
-      testedLogMARThousandths,
-      alphaLogMARThousandths,
-      betaLogMARThousandths,
-      gamma,
-      lambda
-    );
-
-    const likelihood = gotCorrect ? probUserCorrectAtAlpha : 1 - probUserCorrectAtAlpha;
-
-    // Each alpha gets adjusted based on how confidently it stated that the user's guess would match what the user actually did
-    // For example:
-    // - Alphas that confidently state the user will get it right and are correct are adjusted up a lot
-    // - Alphas that confidently state the user will get it right and are wrong are adjusted down a lot
-    alphaLikelihoods.push(likelihood * alphaProbability);
-  }
-  return alphaLikelihoods;
-}
-
-export function proposeNextTrialLogMARThousandths(
   alphaLogMARThousandths: number[],
-  alphaPriors: number[],
-  betaLogMARThousandths: number,
+  betasPerLogMARThousandth: number[],
+  priors: number[][],
   gamma: number,
   lambda: number
-): number {
-  let bestLogMARThousandths: number = alphaLogMARThousandths[0];
-  let minimumEntropy = Infinity;
-
-  // Here we iterate through all possible LogMAR values (𝝉), calculating the alpha posteriors in
-  // the cases where the user gets it right and wrong
-  // We then calculate the Shannon entropy of those posteriors, so we can choose the LogMAR value
-  // that minimizes entropy
-  for (const testLogMARThousandths of alphaLogMARThousandths) {
-    let entropyForTestLogMARThousandths = 0;
-    for (const gotCorrect of [true, false]) {
-      const likelihoods = calculateAlphaLikelihoods(
-        testLogMARThousandths,
-        gotCorrect,
-        alphaLogMARThousandths,
-        alphaPriors,
-        betaLogMARThousandths,
+): number[][] {
+  return alphaLogMARThousandths.map((alpha, alphaIdx) =>
+    betasPerLogMARThousandth.map((beta, betaIdx) => {
+      const probCorrect = calculateLogisticPsychometric(
+        testedLogMARThousandths,
+        alpha,
+        beta,
         gamma,
         lambda
       );
-      const posteriors = normalizeVector(likelihoods);
-      const entropyForGivenResult = calculateShannonEntropy(posteriors);
+      return (gotCorrect ? probCorrect : 1 - probCorrect) * priors[alphaIdx][betaIdx];
+    })
+  );
+}
 
-      // This is the total probability that the user will get the specified true/false value
-      // given our alpha priors
-      // Put another way: P(user_result_for_test_logmar|alpha_priors)
-      const likelihoodSum = likelihoods.reduce((sum, likelihood) => sum + likelihood, 0);
+/**
+ * Picks the size whose answer is expected to leave the least uncertainty (Shannon entropy) about alpha.
+ *
+ * Beta is averaged out before the entropy is taken, so a size chosen to pin down beta is only worth showing insofar as
+ * that helps with alpha, which is what the test measures. This is the psi-marginal method (Prins 2013,
+ * https://doi.org/10.1167/13.7.3). In simulation it needed about as many letters as minimizing the entropy of alpha and
+ * beta together, and fewer when the slope was shallow.
+ *
+ * The parameters are those of calculateLikelihoods.
+ */
+export function proposeNextTrialLogMARThousandths(
+  alphaLogMARThousandths: number[],
+  betasPerLogMARThousandth: number[],
+  priors: number[][],
+  gamma: number,
+  lambda: number
+): number {
+  const alphaPriors = priors.map(sumVector);
 
-      entropyForTestLogMARThousandths += likelihoodSum * entropyForGivenResult;
+  let bestLogMARThousandths: number = alphaLogMARThousandths[0];
+  let minimumEntropy = Infinity;
+
+  for (const testLogMARThousandths of alphaLogMARThousandths) {
+    const likelihoodsIfCorrect = calculateLikelihoods(
+      testLogMARThousandths,
+      true,
+      alphaLogMARThousandths,
+      betasPerLogMARThousandth,
+      priors,
+      gamma,
+      lambda
+    ).map(sumVector);
+    // Whatever probability doesn't go to a right answer goes to a wrong one
+    const likelihoodsIfWrong = alphaPriors.map(
+      (alphaPrior, idx) => alphaPrior - likelihoodsIfCorrect[idx]
+    );
+
+    let expectedEntropy = 0;
+    for (const alphaLikelihoods of [likelihoodsIfCorrect, likelihoodsIfWrong]) {
+      // The probability, given our priors, of the user answering this way
+      const probabilityOfAnswer = sumVector(alphaLikelihoods);
+      expectedEntropy +=
+        probabilityOfAnswer * calculateShannonEntropy(normalizeVector(alphaLikelihoods));
     }
 
-    if (entropyForTestLogMARThousandths < minimumEntropy) {
+    if (expectedEntropy < minimumEntropy) {
       bestLogMARThousandths = testLogMARThousandths;
-      minimumEntropy = entropyForTestLogMARThousandths;
+      minimumEntropy = expectedEntropy;
     }
   }
   return bestLogMARThousandths;
@@ -195,8 +181,8 @@ export class UserLogMARGuessingEngine {
   public static LOGISTIC_PSYCHOMETRIC_LAMBDA: number = 0.01; // Chose this number completely arbitrarily
 
   private alphaLogMARThousandths: number[];
-  private alphaProbabilities: number[]; // The posterior
-  // private alphaPriors: Map<number, number>; // Keys are THOUSANDTHS of LogMAR (to avoid floating-point silliness)
+  private probabilities: number[][]; // The posterior: probabilities[a][b] is for alpha number a with beta number b
+  private nextTrialLogMARThousandths: number | undefined; // Cached, because it's slow to compute and read on every render
   private logMARGap: number;
   private numDistinctOptotypes: number;
   private confidenceInterval: number;
@@ -214,6 +200,9 @@ export class UserLogMARGuessingEngine {
    * Precisely, each entry is treated as a bucket with
    * the total probability evenly distributed across the bucket. The width of the bucket
    * will be alpha_logMAR_N+1 - alpha_logMAR_N.
+   *
+   * The slope ("beta") needs no prior from the caller: the engine starts from every slope in its range being equally
+   * likely, whatever the alpha.
    *
    * **NOTE:** The LogMAR values here must not exceed the maximum 0.001 LogMAR resolution.
    *
@@ -321,7 +310,9 @@ export class UserLogMARGuessingEngine {
     }
 
     this.alphaLogMARThousandths = alphaLogMARThousandths;
-    this.alphaProbabilities = alphaProbabilities;
+    this.probabilities = alphaProbabilities.map(alphaProbability =>
+      BETAS_PER_LOGMAR_THOUSANDTH.map(() => alphaProbability / NUM_BETAS)
+    );
     this.logMARGap = expectedLogMARGap;
     this.numDistinctOptotypes = numDistinctOptotypes;
     this.confidenceInterval = confidenceInterval;
@@ -335,15 +326,15 @@ export class UserLogMARGuessingEngine {
    * the user getting tested against that line.
    */
   proposeNextTrialLogMAR(): number {
-    const nextLogMARThousandths = proposeNextTrialLogMARThousandths(
+    this.nextTrialLogMARThousandths ??= proposeNextTrialLogMARThousandths(
       this.alphaLogMARThousandths,
-      this.alphaProbabilities,
-      LOGISTIC_PSYCHOMETRIC_BETA_LOGMAR_THOUSANDTHS,
+      BETAS_PER_LOGMAR_THOUSANDTH,
+      this.probabilities,
       1 / this.numDistinctOptotypes,
       UserLogMARGuessingEngine.LOGISTIC_PSYCHOMETRIC_LAMBDA
     );
 
-    return Math.floor(nextLogMARThousandths) / MAXIMUM_LOGMAR_PRECISION;
+    return this.nextTrialLogMARThousandths / MAXIMUM_LOGMAR_PRECISION;
   }
 
   /**
@@ -359,21 +350,20 @@ export class UserLogMARGuessingEngine {
       );
     }
 
-    const alphaLikelihoods = calculateAlphaLikelihoods(
+    const likelihoods = calculateLikelihoods(
       testedLogMARThousandths,
       gotCorrectResult,
       this.alphaLogMARThousandths,
-      this.alphaProbabilities,
-      LOGISTIC_PSYCHOMETRIC_BETA_LOGMAR_THOUSANDTHS,
+      BETAS_PER_LOGMAR_THOUSANDTH,
+      this.probabilities,
       1 / this.numDistinctOptotypes,
       UserLogMARGuessingEngine.LOGISTIC_PSYCHOMETRIC_LAMBDA
     );
 
-    // Normalize relative belief back into probabilities
-    const alphaPosteriors = normalizeVector(alphaLikelihoods);
-
-    // Now, use the posterior as the prior for our next trial
-    this.alphaProbabilities = alphaPosteriors;
+    // Normalize relative belief back into probabilities, and use the posterior as the prior for our next trial
+    const totalLikelihood = sumVector(likelihoods.map(sumVector));
+    this.probabilities = likelihoods.map(row => row.map(value => value / totalLikelihood));
+    this.nextTrialLogMARThousandths = undefined;
   }
 
   /**
@@ -386,14 +376,16 @@ export class UserLogMARGuessingEngine {
    */
   guessUserLogMAR(): {
     guessedLogMAR: number; // The 𝛂 value of the logistic Ψ function the engine thinks fits the user's observations
-    beta: number; // The β value of the logistic Ψ function the engine thinks fits the user's observations
+    beta: number; // The β value the engine thinks fits, per LogMAR: the geometric mean of β's posterior
     intervalLowerBound: number;
     intervalUpperBound: number;
   } {
+    const alphaProbabilities = this.probabilities.map(sumVector);
+
     // Get the guessed LogMAR (which is the mean of the alpha probability distribution)
     let guessedLogMARThousandths: number = 0;
     for (const [idx, alphaLogMARThousandths] of this.alphaLogMARThousandths.entries()) {
-      const alphaProbability = this.alphaProbabilities[idx];
+      const alphaProbability = alphaProbabilities[idx];
       guessedLogMARThousandths += alphaLogMARThousandths * alphaProbability;
     }
     const guessedLogMAR = Math.round(guessedLogMARThousandths) / MAXIMUM_LOGMAR_PRECISION;
@@ -410,7 +402,7 @@ export class UserLogMARGuessingEngine {
     let lowerBoundThousandths;
     let upperBoundThousandths;
     for (const [idx, alphaLogMARThousandths] of this.alphaLogMARThousandths.entries()) {
-      const probabilityForAlpha = this.alphaProbabilities[idx];
+      const probabilityForAlpha = alphaProbabilities[idx];
 
       if (lowerBoundThousandths === undefined) {
         lowerBoundThousandths = UserLogMARGuessingEngine.getConfidenceIntervalBoundInBucket(
@@ -446,9 +438,16 @@ export class UserLogMARGuessingEngine {
       );
     }
 
+    // Averaged on a log scale, because the betas are evenly spaced on one
+    const meanLogBeta = sumVector(
+      this.probabilities.map(row =>
+        sumVector(row.map((prob, betaIdx) => prob * Math.log(BETAS_PER_LOGMAR_THOUSANDTH[betaIdx])))
+      )
+    );
+
     return {
       guessedLogMAR: guessedLogMAR,
-      beta: LOGISTIC_PSYCHOMETRIC_BETA_LOGMAR_THOUSANDTHS * MAXIMUM_LOGMAR_PRECISION,
+      beta: Math.exp(meanLogBeta) * MAXIMUM_LOGMAR_PRECISION,
       intervalLowerBound: lowerBoundThousandths / MAXIMUM_LOGMAR_PRECISION,
       intervalUpperBound: upperBoundThousandths / MAXIMUM_LOGMAR_PRECISION,
     };
@@ -457,7 +456,7 @@ export class UserLogMARGuessingEngine {
   getAlphaProbabilities(): Map<number, number> {
     const returnVal = new Map<number, number>();
     for (const [idx, alphaLogMARThousandths] of this.alphaLogMARThousandths.entries()) {
-      const alphaProbability = this.alphaProbabilities[idx];
+      const alphaProbability = sumVector(this.probabilities[idx]);
       returnVal.set(alphaLogMARThousandths / MAXIMUM_LOGMAR_PRECISION, alphaProbability);
     }
     return new Map(returnVal);

@@ -2,10 +2,11 @@ import { describe, it, expect } from 'vitest';
 import {
   calculateLogisticPsychometric,
   UserLogMARGuessingEngine,
-  calculateAlphaLikelihoods,
+  calculateLikelihoods,
   proposeNextTrialLogMARThousandths,
 } from './UserLogMARGuessingEngine';
 import { calculateShannonEntropy } from './UserLogMARGuessingEngine';
+import { MAXIMUM_LETTERS_PER_EYE } from './AssessmentStopping';
 
 describe('calculateShannonEntropy', () => {
   it('returns 0 for a certain outcome', () => {
@@ -71,7 +72,12 @@ describe('calculateLogisticPsychometric', () => {
   });
 });
 
-describe('calculateAlphaLikelihoods', () => {
+// The priors of a grid with a single beta: one probability per alpha
+function withOneBeta(alphaPriors: number[]): number[][] {
+  return alphaPriors.map(prior => [prior]);
+}
+
+describe('calculateLikelihoods', () => {
   it('redistributes likelihoods downwards when the user gets it correct', () => {
     const alphas = [100, 200, 300];
     const priors = [0.2, 0.5, 0.3];
@@ -80,7 +86,15 @@ describe('calculateAlphaLikelihoods', () => {
     const lambda = 0;
     const tested = 200;
     const gotCorrect = true;
-    const post = calculateAlphaLikelihoods(tested, gotCorrect, alphas, priors, beta, gamma, lambda);
+    const post = calculateLikelihoods(
+      tested,
+      gotCorrect,
+      alphas,
+      [beta],
+      withOneBeta(priors),
+      gamma,
+      lambda
+    ).flat();
     expect(post[0]).toBeCloseTo(0.2);
     expect(post[1]).toBeCloseTo(0.25);
     expect(post[2]).toBeCloseTo(0.0);
@@ -94,7 +108,15 @@ describe('calculateAlphaLikelihoods', () => {
     const lambda = 0;
     const tested = 150;
     const gotCorrect = true;
-    const post = calculateAlphaLikelihoods(tested, gotCorrect, alphas, priors, beta, gamma, lambda);
+    const post = calculateLikelihoods(
+      tested,
+      gotCorrect,
+      alphas,
+      [beta],
+      withOneBeta(priors),
+      gamma,
+      lambda
+    ).flat();
     expect(post[0]).toBeCloseTo(0.1);
     expect(post[1]).toBeCloseTo(0.25);
     expect(post[2]).toBeCloseTo(0.15);
@@ -108,7 +130,15 @@ describe('calculateAlphaLikelihoods', () => {
     const lambda = 0;
     const tested = 150;
     const gotCorrect = false;
-    const post = calculateAlphaLikelihoods(tested, gotCorrect, alphas, priors, beta, gamma, lambda);
+    const post = calculateLikelihoods(
+      tested,
+      gotCorrect,
+      alphas,
+      [beta],
+      withOneBeta(priors),
+      gamma,
+      lambda
+    ).flat();
     expect(post[0]).toBeCloseTo(0.1);
     expect(post[1]).toBeCloseTo(0.25);
     expect(post[2]).toBeCloseTo(0.15);
@@ -122,15 +152,15 @@ describe('calculateAlphaLikelihoods', () => {
     const lambda = 0.01;
     const tested = 100;
     const gotCorrect = true;
-    const actualPosteriors = calculateAlphaLikelihoods(
+    const actualPosteriors = calculateLikelihoods(
       tested,
       gotCorrect,
       alpha,
-      priors,
-      beta,
+      [beta],
+      withOneBeta(priors),
       gamma,
       lambda
-    );
+    ).flat();
 
     // =============== BY-HAND CALCULATIONS ===================
     // 0.0 likelihood = 0.7973643799161078
@@ -153,6 +183,19 @@ describe('calculateAlphaLikelihoods', () => {
       expect(actualProbability).toBeCloseTo(expectedProbability);
     }
   });
+
+  it('moves belief towards the betas that predicted the answer', () => {
+    // A letter 0.1 LogMAR above alpha: P(correct) is 1 / (1 + e^-0.5) = 0.622459 with a slope of 5 per LogMAR and
+    // 1 / (1 + e^-8) = 0.999665 with a slope of 80
+    const betas = [0.005, 0.08];
+    const priors = [[0.5, 0.5]];
+    const ifCorrect = calculateLikelihoods(100, true, [0], betas, priors, 0, 0);
+    expect(ifCorrect[0][0]).toBeCloseTo(0.31123, 6);
+    expect(ifCorrect[0][1]).toBeCloseTo(0.499832, 6);
+    const ifWrong = calculateLikelihoods(100, false, [0], betas, priors, 0, 0);
+    expect(ifWrong[0][0]).toBeCloseTo(0.18877, 6);
+    expect(ifWrong[0][1]).toBeCloseTo(0.000168, 6);
+  });
 });
 
 describe('proposeNextTrialLogMARThousandths', () => {
@@ -162,7 +205,13 @@ describe('proposeNextTrialLogMARThousandths', () => {
     const beta = 0.0125;
     const gamma = 0.125;
     const lambda = 0.02;
-    const result = proposeNextTrialLogMARThousandths(alphas, priors, beta, gamma, lambda);
+    const result = proposeNextTrialLogMARThousandths(
+      alphas,
+      [beta],
+      withOneBeta(priors),
+      gamma,
+      lambda
+    );
     expect(result).toBeCloseTo(100);
   });
 
@@ -172,7 +221,13 @@ describe('proposeNextTrialLogMARThousandths', () => {
     const beta = 0.0125;
     const gamma = 0.125;
     const lambda = 0.02;
-    const result = proposeNextTrialLogMARThousandths(alphas, priors, beta, gamma, lambda);
+    const result = proposeNextTrialLogMARThousandths(
+      alphas,
+      [beta],
+      withOneBeta(priors),
+      gamma,
+      lambda
+    );
     expect(result).toBeCloseTo(0);
   });
 
@@ -182,7 +237,13 @@ describe('proposeNextTrialLogMARThousandths', () => {
     const beta = 0.0125;
     const gamma = 0.125;
     const lambda = 0.02;
-    const result = proposeNextTrialLogMARThousandths(alphas, priors, beta, gamma, lambda);
+    const result = proposeNextTrialLogMARThousandths(
+      alphas,
+      [beta],
+      withOneBeta(priors),
+      gamma,
+      lambda
+    );
     expect(result).toBeCloseTo(-200);
   });
 });
@@ -299,7 +360,7 @@ describe('UserLogMARGuessingEngine', () => {
 
       const enginePriors = engine.getAlphaProbabilities();
 
-      expect(enginePriors.get(0.0)).toBe(0.5);
+      expect(enginePriors.get(0.0)).toBeCloseTo(0.5, 10);
     });
   });
 
@@ -315,20 +376,22 @@ describe('UserLogMARGuessingEngine', () => {
       const proposal = engine.proposeNextTrialLogMAR();
 
       // =============== BY-HAND CALCULATIONS ===================
-      // (NOTE: assumes beta == 80 per LogMAR and lambda == 0.01, which are hardcoded at time of test writing)
+      // (NOTE: assumes lambda == 0.01 and the ten betas 5 * 2^(k/2) per LogMAR for k = 0..9, equally likely, which are
+      // hardcoded at time of test writing)
       // QUEST+ (Watson 2017) shows whichever size in its grid, here {-0.1, 0.1}, leaves the lowest expected posterior
-      // entropy. With gamma = 1/8, the chance of a correct answer is 1/8 + (1 - 0.01 - 1/8) / 2 = 0.5575 for a size
-      // equal to alpha, 0.99 for a size 0.2 above alpha and 0.125 for a size 0.2 below it (to 6 decimal places).
+      // entropy, which this engine takes over alpha alone. With gamma = 1/8, the chance of a correct answer averaged
+      // over the betas is 1/8 + (1 - 0.01 - 1/8) / 2 = 0.5575 for a size equal to alpha, 0.932794 for a size 0.2 above
+      // alpha and 0.182206 for a size 0.2 below it.
       //
       // Showing -0.1:
-      //   correct: 0.5 * [0.5575, 0.125] = [0.27875, 0.0625], sum = 0.34125, entropy once normalized = 0.476137
-      //   wrong:   0.5 * [0.4425, 0.875] = [0.22125, 0.4375], sum = 0.65875, entropy once normalized = 0.638253
-      //   expected entropy = 0.34125 * 0.476137 + 0.65875 * 0.638253 = 0.582931
+      //   correct: 0.5 * [0.5575, 0.182206] = [0.27875, 0.091103], sum = 0.369853, entropy once normalized = 0.558258
+      //   wrong:   0.5 * [0.4425, 0.817794] = [0.22125, 0.408897], sum = 0.630147, entropy once normalized = 0.648130
+      //   expected entropy = 0.369853 * 0.558258 + 0.630147 * 0.648130 = 0.614891
       //
       // Showing 0.1:
-      //   correct: 0.5 * [0.99, 0.5575] = [0.495, 0.27875], sum = 0.77375, entropy once normalized = 0.653567
-      //   wrong:   0.5 * [0.01, 0.4425] = [0.005, 0.22125], sum = 0.22625, entropy once normalized = 0.106101
-      //   expected entropy = 0.77375 * 0.653567 + 0.22625 * 0.106101 = 0.529703
+      //   correct: 0.5 * [0.932794, 0.5575] = [0.466397, 0.27875], sum = 0.745147, entropy once normalized = 0.661095
+      //   wrong:   0.5 * [0.067206, 0.4425] = [0.033603, 0.22125], sum = 0.254853, entropy once normalized = 0.389892
+      //   expected entropy = 0.745147 * 0.661095 + 0.254853 * 0.389892 = 0.591978
       expect(proposal).toBe(0.1);
     });
 
@@ -413,16 +476,90 @@ describe('UserLogMARGuessingEngine', () => {
 
       const result = engine.guessUserLogMAR();
 
-      // (NOTE: assumes beta == 80 per LogMAR and lambda == 0.01, which are hardcoded at time of test writing)
+      // (NOTE: assumes lambda == 0.01 and the ten betas 5 * 2^(k/2) per LogMAR for k = 0..9, equally likely, which are
+      // hardcoded at time of test writing)
       // The prior is uniform over alpha = -0.30, -0.29, ..., 1.19 (150 values: floating-point error in the loops
       // above stops them short of 1.20). After two correct answers at 0.4, each alpha's posterior is proportional to
-      //   (1/8 + (1 - 0.01 - 1/8) / (1 + exp(-80 * (0.4 - alpha))))^2
-      // Normalizing that outside this codebase to 40 digits, and separately with jsquest-plus, gives:
-      //   mean = 0.0565362, which the engine rounds to 0.057
-      //   95% interval = [-0.2872967, 0.3965015], with each alpha's mass spread evenly across its 0.01-wide bucket
-      expect(result.guessedLogMAR).toBeCloseTo(0.057, 4);
-      expect(result.intervalLowerBound).toBeCloseTo(-0.2872967, 4);
-      expect(result.intervalUpperBound).toBeCloseTo(0.3965015, 4);
+      // the average over the betas of
+      //   (1/8 + (1 - 0.01 - 1/8) / (1 + exp(-beta * (0.4 - alpha))))^2
+      // Normalizing that outside this codebase to 40 digits (Python's mpmath) gives:
+      //   mean = 0.0532858, which the engine rounds to 0.053
+      //   95% interval = [-0.2881824, 0.5228518], with each alpha's mass spread evenly across its 0.01-wide bucket
+      //   geometric mean of beta's posterior = 25.27046
+      expect(result.guessedLogMAR).toBeCloseTo(0.053, 4);
+      expect(result.intervalLowerBound).toBeCloseTo(-0.2881824, 4);
+      expect(result.intervalUpperBound).toBeCloseTo(0.5228518, 4);
+      expect(result.beta).toBeCloseTo(25.27046, 4);
+    });
+
+    describe('with simulated users whose slope it is not told', () => {
+      const NUM_USERS = 60;
+      const LETTERS_PER_ROW = 3;
+
+      // Mulberry32: a small seeded generator, so that the simulated users answer the same way on every run
+      function createRandom(seed: number): () => number {
+        let state = seed;
+        return () => {
+          state = (state + 0x6d2b79f5) | 0;
+          let t = Math.imul(state ^ (state >>> 15), 1 | state);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function simulateUsers(trueBetaPerLogMAR: number) {
+        const random = createRandom(434);
+        let numInsideInterval = 0;
+        const betas: number[] = [];
+
+        for (let user = 0; user < NUM_USERS; user++) {
+          const trueLogMAR = -0.4 + random() * 0.5;
+          const alphaPriors = new Map<number, number>();
+          for (let hundredths = -99; hundredths <= 81; hundredths += 3) {
+            alphaPriors.set(hundredths / 100, 1 / 61);
+          }
+          const engine = new UserLogMARGuessingEngine(alphaPriors, 8, 0.95);
+
+          for (let letter = 0; letter < MAXIMUM_LETTERS_PER_EYE; letter += LETTERS_PER_ROW) {
+            const logMAR = engine.proposeNextTrialLogMAR();
+            const probCorrect = calculateLogisticPsychometric(
+              logMAR,
+              trueLogMAR,
+              trueBetaPerLogMAR,
+              1 / 8,
+              UserLogMARGuessingEngine.LOGISTIC_PSYCHOMETRIC_LAMBDA
+            );
+            for (let i = 0; i < LETTERS_PER_ROW; i++) {
+              engine.updateGivenTrialResult(logMAR, random() < probCorrect);
+            }
+          }
+
+          const { intervalLowerBound, intervalUpperBound, beta } = engine.guessUserLogMAR();
+          if (intervalLowerBound <= trueLogMAR && trueLogMAR <= intervalUpperBound) {
+            numInsideInterval++;
+          }
+          betas.push(beta);
+        }
+
+        betas.sort((a, b) => a - b);
+        return {
+          fractionInsideInterval: numInsideInterval / NUM_USERS,
+          medianBeta: betas[NUM_USERS / 2],
+        };
+      }
+
+      // An engine that assumed a slope of 80 had this user's acuity inside its interval 35% of the time
+      it('has their acuity inside its 95% interval when the slope is shallow, and finds it shallow', () => {
+        const { fractionInsideInterval, medianBeta } = simulateUsers(14);
+        expect(fractionInsideInterval).toBeGreaterThanOrEqual(0.88);
+        expect(medianBeta).toBeLessThan(25);
+      });
+
+      it('has their acuity inside its 95% interval when the slope is steep, and finds it steep', () => {
+        const { fractionInsideInterval, medianBeta } = simulateUsers(80);
+        expect(fractionInsideInterval).toBeGreaterThanOrEqual(0.88);
+        expect(medianBeta).toBeGreaterThan(40);
+      });
     });
   });
 });
