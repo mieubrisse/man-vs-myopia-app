@@ -32,7 +32,7 @@ class FakeSpeechGrammarList {
 
 const say = (word: string) => {
   const result = Object.assign([{ transcript: word }], { isFinal: true });
-  act(() => recognizers.at(-1)!.onresult({ resultIndex: 0, results: [result] }));
+  act(() => recognizers[recognizers.length - 1].onresult({ resultIndex: 0, results: [result] }));
 };
 
 const createEngine = () => {

@@ -515,8 +515,8 @@ describe('UserLogMARGuessingEngine', () => {
         for (let user = 0; user < NUM_USERS; user++) {
           const trueLogMAR = -0.4 + random() * 0.5;
           const alphaPriors = new Map<number, number>();
-          for (let hundredths = -100; hundredths <= 80; hundredths += 2) {
-            alphaPriors.set(hundredths / 100, 1 / 91);
+          for (let hundredths = -99; hundredths <= 81; hundredths += 3) {
+            alphaPriors.set(hundredths / 100, 1 / 61);
           }
           const engine = new UserLogMARGuessingEngine(alphaPriors, 8, 0.95);
 
@@ -548,14 +548,17 @@ describe('UserLogMARGuessingEngine', () => {
         };
       }
 
-      // An engine that assumed a slope of 80 had the shallow user's acuity inside its interval 35% of the time
-      it('has their acuity inside its 95% interval, and tells a shallow slope from a steep one', () => {
-        const shallow = simulateUsers(14);
-        const steep = simulateUsers(80);
-        expect(shallow.fractionInsideInterval).toBeGreaterThanOrEqual(0.88);
-        expect(steep.fractionInsideInterval).toBeGreaterThanOrEqual(0.88);
-        expect(shallow.medianBeta).toBeLessThan(25);
-        expect(steep.medianBeta).toBeGreaterThan(40);
+      // An engine that assumed a slope of 80 had this user's acuity inside its interval 35% of the time
+      it('has their acuity inside its 95% interval when the slope is shallow, and finds it shallow', () => {
+        const { fractionInsideInterval, medianBeta } = simulateUsers(14);
+        expect(fractionInsideInterval).toBeGreaterThanOrEqual(0.88);
+        expect(medianBeta).toBeLessThan(25);
+      });
+
+      it('has their acuity inside its 95% interval when the slope is steep, and finds it steep', () => {
+        const { fractionInsideInterval, medianBeta } = simulateUsers(80);
+        expect(fractionInsideInterval).toBeGreaterThanOrEqual(0.88);
+        expect(medianBeta).toBeGreaterThan(40);
       });
     });
   });
