@@ -6,8 +6,9 @@ const MAXIMUM_LOGMAR_PRECISION: number = 1000;
 // The slopes (beta, per LogMAR) the engine considers possible, in steps of a factor of sqrt(2) from 5 to 113. A test
 // starts out believing each equally likely, and learns from the answers which fit, alongside alpha.
 //
-// Nobody has measured this user's slope, and slopes "varied widely" between people in fits of Landolt C results
-// (https://pubmed.ncbi.nlm.nih.gov/17219125/), so the slope is estimated and not assumed. The range covers:
+// Nobody has measured this user's slope, and individual slopes "varied widely" in fits of Landolt C results
+// (https://pubmed.ncbi.nlm.nih.gov/17219125/), so the slope is estimated and not assumed. What that buys is an honest
+// confidence interval: the same study found no gain in the acuity estimate itself. The range covers:
 // - 7, what the Freiburg acuity test (FrACT) uses for its error bars, in this same logistic form per LogMAR, chosen to
 //   match test-retest variability (gSlopeCI95 in https://github.com/michaelbach/FrACT10/blob/main/Globals.j)
 // - 80, the fixed value this engine assumed until 2026-12
