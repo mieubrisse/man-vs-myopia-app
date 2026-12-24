@@ -87,11 +87,15 @@ describe('LogMARChart', () => {
     expect(intervalUpperBound - intervalLowerBound).toBeGreaterThan(
       TARGET_CONFIDENCE_INTERVAL_WIDTH
     );
+    expect(engine.getAnswers().map(answer => answer.isCorrect)).toEqual(
+      Array.from({ length: MAXIMUM_LETTERS_PER_EYE }, (_, idx) => (idx + 1) % 3 !== 0)
+    );
     expect(onAssessmentComplete).toHaveBeenCalledExactlyOnceWith({
       logMARScore: guessedLogMAR,
       intervalLowerBound,
       intervalUpperBound,
       slopePerLogMAR: beta,
+      letterAnswers: engine.getAnswers(),
       correctLetters: 20,
       totalLetters: MAXIMUM_LETTERS_PER_EYE,
       attemptedLetters: MAXIMUM_LETTERS_PER_EYE,

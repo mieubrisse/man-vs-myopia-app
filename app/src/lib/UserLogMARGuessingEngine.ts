@@ -4,7 +4,8 @@
 const MAXIMUM_LOGMAR_PRECISION: number = 1000;
 
 // The slopes (beta, per LogMAR) the engine considers possible, in steps of a factor of sqrt(2) from 5 to 113. A test
-// starts out believing each equally likely, and learns from the answers which fit, alongside alpha.
+// starts out believing what the eye's earlier tests showed (see SlopeHistory.ts), or each equally likely where there
+// are none, and learns from the answers which fit, alongside alpha.
 //
 // Nobody has measured this user's slope, and individual slopes "varied widely" in fits of Landolt C results
 // (https://pubmed.ncbi.nlm.nih.gov/17219125/), so the slope is estimated and not assumed. What that buys is an honest
@@ -16,16 +17,22 @@ const MAXIMUM_LOGMAR_PRECISION: number = 1000;
 // an engine fixed at 80 testing a user whose slope is 14 had the true acuity inside its 95% interval 35% of the time.
 const SHALLOWEST_BETA_PER_LOGMAR = 5;
 const NUM_BETAS = 10;
-const BETAS_PER_LOGMAR_THOUSANDTH: number[] = Array.from(
+export const BETAS_PER_LOGMAR_THOUSANDTH: readonly number[] = Array.from(
   { length: NUM_BETAS },
   (_, idx) => (SHALLOWEST_BETA_PER_LOGMAR * Math.pow(2, idx / 2)) / MAXIMUM_LOGMAR_PRECISION
 );
+
+/** The user's answer to one letter: the size it was shown at, and whether they got it right */
+export interface LetterAnswer {
+  logMAR: number;
+  isCorrect: boolean;
+}
 
 function sumVector(vector: number[]): number {
   return vector.reduce((sum, value) => sum + value, 0);
 }
 
-function normalizeVector(vector: number[]): number[] {
+export function normalizeVector(vector: number[]): number[] {
   const sum = vector.reduce((prevVal, curr) => prevVal + curr, 0);
   return sum ? vector.map(val => val / sum) : vector;
 }
@@ -91,7 +98,7 @@ export function calculateLikelihoods(
   testedLogMARThousandths: number,
   gotCorrect: boolean,
   alphaLogMARThousandths: number[],
-  betasPerLogMARThousandth: number[],
+  betasPerLogMARThousandth: readonly number[],
   priors: number[][],
   gamma: number,
   lambda: number
@@ -122,7 +129,7 @@ export function calculateLikelihoods(
  */
 export function proposeNextTrialLogMARThousandths(
   alphaLogMARThousandths: number[],
-  betasPerLogMARThousandth: number[],
+  betasPerLogMARThousandth: readonly number[],
   priors: number[][],
   gamma: number,
   lambda: number
@@ -182,6 +189,7 @@ export class UserLogMARGuessingEngine {
 
   private alphaLogMARThousandths: number[];
   private probabilities: number[][]; // The posterior: probabilities[a][b] is for alpha number a with beta number b
+  private answers: LetterAnswer[] = [];
   private nextTrialLogMARThousandths: number | undefined; // Cached, because it's slow to compute and read on every render
   private logMARGap: number;
   private numDistinctOptotypes: number;
@@ -201,9 +209,6 @@ export class UserLogMARGuessingEngine {
    * the total probability evenly distributed across the bucket. The width of the bucket
    * will be alpha_logMAR_N+1 - alpha_logMAR_N.
    *
-   * The slope ("beta") needs no prior from the caller: the engine starts from every slope in its range being equally
-   * likely, whatever the alpha.
-   *
    * **NOTE:** The LogMAR values here must not exceed the maximum 0.001 LogMAR resolution.
    *
    * @param numDistinctOptotypes The number of possible optotypes that could be shown
@@ -212,11 +217,15 @@ export class UserLogMARGuessingEngine {
    *
    * @param confidenceInterval The width of the confidence interval that will be returned upon a guess
    * of the user's LogMAR.
+   *
+   * @param betaPriors The probability of each slope in BETAS_PER_LOGMAR_THOUSANDTH, whatever the alpha. Left out, every
+   * slope is equally likely.
    */
   constructor(
     alphaPriors: Map<number, number>,
     numDistinctOptotypes: number,
-    confidenceInterval: number
+    confidenceInterval: number,
+    betaPriors: number[] = BETAS_PER_LOGMAR_THOUSANDTH.map(() => 1 / NUM_BETAS)
   ) {
     if (alphaPriors.size < 2) {
       throw new Error('Must have at least two alpha priors');
@@ -309,9 +318,18 @@ export class UserLogMARGuessingEngine {
       );
     }
 
+    if (betaPriors.length !== NUM_BETAS) {
+      throw new Error(`Must have ${NUM_BETAS} beta priors but got ${betaPriors.length}`);
+    }
+    const sumBetaProbability = sumVector(betaPriors);
+    // Written so that a NaN fails too
+    if (!(Math.abs(sumBetaProbability - 1.0) <= 1e-7)) {
+      throw new Error(`Total beta probability must == 1.0 but is ${sumBetaProbability}`);
+    }
+
     this.alphaLogMARThousandths = alphaLogMARThousandths;
     this.probabilities = alphaProbabilities.map(alphaProbability =>
-      BETAS_PER_LOGMAR_THOUSANDTH.map(() => alphaProbability / NUM_BETAS)
+      betaPriors.map(betaProbability => alphaProbability * betaProbability)
     );
     this.logMARGap = expectedLogMARGap;
     this.numDistinctOptotypes = numDistinctOptotypes;
@@ -363,7 +381,13 @@ export class UserLogMARGuessingEngine {
     // Normalize relative belief back into probabilities, and use the posterior as the prior for our next trial
     const totalLikelihood = sumVector(likelihoods.map(sumVector));
     this.probabilities = likelihoods.map(row => row.map(value => value / totalLikelihood));
+    this.answers.push({ logMAR: logMARTested, isCorrect: gotCorrectResult });
     this.nextTrialLogMARThousandths = undefined;
+  }
+
+  /** Every answer the engine has been given, in order. */
+  getAnswers(): LetterAnswer[] {
+    return [...this.answers];
   }
 
   /**
@@ -460,6 +484,13 @@ export class UserLogMARGuessingEngine {
       returnVal.set(alphaLogMARThousandths / MAXIMUM_LOGMAR_PRECISION, alphaProbability);
     }
     return new Map(returnVal);
+  }
+
+  /** The probability of each slope in BETAS_PER_LOGMAR_THOUSANDTH, whatever the alpha. */
+  getBetaProbabilities(): number[] {
+    return BETAS_PER_LOGMAR_THOUSANDTH.map((_, betaIdx) =>
+      sumVector(this.probabilities.map(row => row[betaIdx]))
+    );
   }
 
   /**

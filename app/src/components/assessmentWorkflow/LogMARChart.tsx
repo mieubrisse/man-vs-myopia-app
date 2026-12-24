@@ -253,6 +253,7 @@ const LogMARChart: React.FC<LogMARChartProps> = ({
       intervalLowerBound,
       intervalUpperBound,
       slopePerLogMAR: beta,
+      letterAnswers: guessingEngine.getAnswers(),
       correctLetters: totalCorrect,
       totalLetters: totalAttempted,
       attemptedLetters: totalAttempted,
