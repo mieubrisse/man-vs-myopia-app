@@ -1,0 +1,8 @@
+# Node, Chromium and Java 21 for scripts/e2e-in-container.sh. PLAYWRIGHT_VERSION is the one that
+# app/package-lock.json installs, since each Playwright release drives only its own browser build.
+ARG PLAYWRIGHT_VERSION
+FROM docker.io/library/eclipse-temurin:21-jre AS java
+FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble
+COPY --from=java /opt/java/openjdk /opt/java/openjdk
+ENV PATH="/opt/java/openjdk/bin:${PATH}"
+RUN apt-get update && apt-get install -y --no-install-recommends make

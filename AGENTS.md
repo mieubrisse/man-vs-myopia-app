@@ -11,10 +11,12 @@ A Vite + React + TypeScript single-page app for measuring visual acuity at home;
   - `app/src/lib/ApiKeyFormat.ts`, `app/src/lib/ApiKeyStorage.ts`, `app/src/pages/ApiKeysPage.tsx` (`/app/api-keys`): user-created, scoped API keys. Each key is a Firebase Auth account of its own; its secret lives only there. What it may do is the grant doc `users/{owner}/apiKeys/{keyUid}`, enforced in `firestore.rules`; deleting the grant revokes the key.
   - `app/firestore.rules`, `app/firestore.indexes.json`: Firestore config. **Not deployed by merging**; see below.
   - `app/rules-tests/`, `app/vitest.rules.config.ts`: tests of the rules and of the reader script against the Firebase emulators.
+  - `app/e2e/`, `app/playwright.config.ts`: the end-to-end test, a simulated user of known acuity in a headless browser. `app/e2e/speechStub.ts` stands in for Chrome's speech recognition.
 - `.github/workflows/`: `ci.yml` (the `check` job), `firestore-rules-gate.yml` (the `firestore-rules` job), `verify-production.yml` (post-merge deploy check).
 - `.github/rulesets/main.json`: the ruleset that protects `main`, as exported JSON.
 - `scripts/verify-production-deploy.sh`: proves production serves a given build.
 - `scripts/read-acuity-history.sh`: how an agent reads the owner's acuity history with a read-only API key held in a file. It repeats the key format from `ApiKeyFormat.ts` in bash; change the two together.
+- `scripts/e2e-in-container.sh`: runs the end-to-end test where there is no Node, Java or make.
 - `docs/`, `laboratory-config/`: images and reference notes, no code.
 - Legacy, not on any live path: `.devcontainer/`, `database/init.sql` and `app/run-dev.sh` (from a Postgres era), `app/cloudbuild.yaml` and the `hosting` block of `app/firebase.json` (Firebase Hosting, torn down 2026-10-31). Do not read them as how anything runs today.
 
@@ -23,9 +25,10 @@ A Vite + React + TypeScript single-page app for measuring visual acuity at home;
 Everything goes through the root `Makefile`, and CI runs the same targets:
 
 - `make setup`: `npm ci` in `app/` (only when `package-lock.json` changed) and points `core.hooksPath` at `.githooks/`.
-- `make check`: format check, lint, unit tests, typecheck and production build. This is exactly what the required `check` job runs. Lint warnings pass; errors fail.
+- `make check`: format check, lint, unit tests, typecheck and production build. The required `check` job runs this, then `make e2e`. Lint warnings pass; errors fail.
 - `make test`, `make build`: the single steps.
 - `make test-rules`: runs `app/rules-tests/` inside the Firebase emulators (needs Java 21, curl and jq) under the demo project `demo-man-vs-myopia`, so it cannot reach production. `make check` and `make test` leave it out; CI's `rules` job runs it on every PR, but the ruleset does not require that job.
+- `make e2e`: signs up, calibrates, answers a full test of both eyes and checks the saved result, all in a headless browser against the same emulators (needs Java 21, and ports 5173, 8080 and 9099 free). It starts and stops everything itself. The app still names the production project in its requests, so what keeps a run off production is that its browser can reach only the local machine. Run it before pushing a change to a page, to storage or to the test flow, since neither `make check` nor the `pre-push` hook includes it. On a machine without Node or Java, such as Kevin's factory box, run `scripts/e2e-in-container.sh`, which needs only Podman or Docker. A failed run leaves a Playwright trace in `app/e2e-results/`; CI keeps it as the `e2e-results` artifact.
 
 `npm --prefix app run format` fixes formatting. The `pre-push` hook runs `make check`; `git push --no-verify` skips it, CI does not. Hooks and targets work from any git worktree; Claude Code's worktrees go under `.claude/worktrees/`, which is ignored.
 
@@ -61,17 +64,17 @@ A push that changes either file after the label was added removes the label and 
 
 ## Agent-ready status
 
-Measured against the `/agent-ready-repo` essentials, 2026-11-21:
+Measured against the `/agent-ready-repo` essentials, 2026-11-21 (essential 7: 2026-12-29):
 
 | Essential | State |
 | -- | -- |
 | 1. Protected mainline | `.github/rulesets/main.json`. Agents cannot apply it (`gh api` is denied to them), so Kevin imports it in the repo's settings; `gh ruleset check main` shows whether it is live. Binds agents only while they never use admin powers (above). |
-| 2. CI required before merge | `check` and `firestore-rules`, required by the ruleset. |
+| 2. CI required before merge | `check` (which includes `make e2e`) and `firestore-rules`, required by the ruleset. |
 | 3. Narrow CI | `check` finishes green in seconds when only Markdown, `docs/` or `laboratory-config/` changed; npm downloads are cached on the lockfile. |
 | 4. Merge is the deploy | Vercel, for the site. Firestore config is the named exception, gated above. |
 | 5. Verify and roll back | `verify-production.yml`; revert PR. |
 | 6. Repeatable build | `Makefile`, `package-lock.json`, Node 24 in CI. |
-| 7. End-to-end tests | **Skipped.** Needs the Firebase emulators plus a stub for Chrome's speech recognition, which answers every test question. KEV-362. |
+| 7. End-to-end tests | `make e2e`, in the required `check` job. The spoken answers go through a stub, so real speech recognition is untested. |
 | 8. Local hooks mirroring CI | `.githooks/pre-push` runs `make check`, installed by `make setup`. |
 | 9. `AGENTS.md`, `CLAUDE.md` symlinked | This file. |
 | 10. Fresh-context review | Practised, not enforceable until agents have their own GitHub identity (P-KEV-24). |

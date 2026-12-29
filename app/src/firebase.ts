@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAnalytics } from 'firebase/analytics';
-import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
+import { initializeFirestore, connectFirestoreEmulator } from 'firebase/firestore';
 import { getAuth, connectAuthEmulator } from 'firebase/auth';
 
 const firebaseConfig = {
@@ -17,7 +17,9 @@ export const app = initializeApp(firebaseConfig);
 const analytics = getAnalytics(app);
 analytics.app.automaticDataCollectionEnabled = true;
 
-export const db = getFirestore(app);
+// Optional fields, such as a test's lux reading, reach storage as undefined. By default Firestore
+// refuses the whole document over one of those, which lost every test taken without a lux device.
+export const db = initializeFirestore(app, { ignoreUndefinedProperties: true });
 export const auth = getAuth(app);
 
 export const IS_USING_EMULATORS = process.env.NODE_ENV === 'development';
