@@ -12,7 +12,11 @@ import {
   type VisionTest,
 } from '../lib/EyeDataStorage';
 import { UserLogMARGuessingEngine } from '../lib/UserLogMARGuessingEngine';
-import type { CalibrationData, ViewingConfiguration } from './assessmentWorkflow/types.ts';
+import type {
+  CalibrationData,
+  SaveStatus,
+  ViewingConfiguration,
+} from './assessmentWorkflow/types.ts';
 import ViewingConfigurationSelectionScreen from './assessmentWorkflow/ViewingConfigurationSelectionScreen.tsx';
 import AssessmentResultsScreen from './assessmentWorkflow/AssessmentResultsScreen.tsx';
 import NotesScreen from './assessmentWorkflow/NotesScreen.tsx';
@@ -82,9 +86,8 @@ type WorkflowState =
       calibrationData: CalibrationData;
       luxDevice: LuxDevice | null;
       luxMeasurement: number | null;
-      leftEyeResult: EyeTestResult;
-      rightEyeResult: EyeTestResult;
-      notes: string;
+      visionTest: VisionTest;
+      saveStatus: SaveStatus;
     };
 
 const EyeAssessmentWorkflow: React.FC<EyeAssessmentWorkflowProps> = ({ createGuessingEngine }) => {
@@ -134,6 +137,22 @@ const EyeAssessmentWorkflow: React.FC<EyeAssessmentWorkflowProps> = ({ createGue
     });
   };
 
+  const saveVisionTest = async (visionTest: VisionTest) => {
+    const setSaveStatus = (saveStatus: SaveStatus) =>
+      setWorkflowState(current =>
+        current.state === 'complete' ? { ...current, saveStatus } : current
+      );
+
+    setSaveStatus('saving');
+    try {
+      await EyeDataStorage.saveTest(visionTest);
+      setSaveStatus('saved');
+    } catch (error) {
+      console.error('Failed to save vision test:', error);
+      setSaveStatus('failed');
+    }
+  };
+
   const handleCompleteNotes = async (notes: string) => {
     if (workflowState.state !== 'notes') {
       throw new Error('Cannot complete notes when not on notes screen');
@@ -151,25 +170,16 @@ const EyeAssessmentWorkflow: React.FC<EyeAssessmentWorkflowProps> = ({ createGue
       notes,
     };
 
-    try {
-      await EyeDataStorage.saveTest(visionTest);
-      console.log('Saved test to API');
-    } catch (error) {
-      console.error('Failed to save vision test:', error);
-      // Continue with workflow completion even if save fails
-    }
-
-    // Complete the workflow
     setWorkflowState({
       state: 'complete',
       viewingConfiguration: workflowState.viewingConfiguration,
       calibrationData: workflowState.calibrationData,
       luxDevice: workflowState.luxDevice,
       luxMeasurement: workflowState.luxMeasurement,
-      leftEyeResult: workflowState.leftEyeResult,
-      rightEyeResult: workflowState.rightEyeResult,
-      notes,
+      visionTest,
+      saveStatus: 'saving',
     });
+    await saveVisionTest(visionTest);
   };
 
   const handleStartEyeTest = (eye: Eye) => async () => {
@@ -281,12 +291,13 @@ const EyeAssessmentWorkflow: React.FC<EyeAssessmentWorkflowProps> = ({ createGue
     case 'complete':
       return (
         <AssessmentResultsScreen
-          results={{ leftEye: workflowState.leftEyeResult, rightEye: workflowState.rightEyeResult }}
+          visionTest={workflowState.visionTest}
+          saveStatus={workflowState.saveStatus}
+          onRetrySave={() => saveVisionTest(workflowState.visionTest)}
           viewingConfiguration={workflowState.viewingConfiguration}
           calibrationData={workflowState.calibrationData}
           luxDevice={workflowState.luxDevice}
           luxMeasurement={workflowState.luxMeasurement}
-          notes={workflowState.notes}
         />
       );
 

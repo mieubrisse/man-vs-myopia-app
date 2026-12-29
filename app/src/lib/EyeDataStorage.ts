@@ -1,4 +1,4 @@
-import { doc, DocumentReference, getDoc, setDoc } from 'firebase/firestore';
+import { doc, DocumentReference, getDoc, runTransaction } from 'firebase/firestore';
 import { auth, db } from '../firebase.ts';
 import { assertNotNull } from './utils.ts';
 import { z } from 'zod';
@@ -49,8 +49,24 @@ export type EyeTestMeasurement = Omit<EyeTestResult, 'startedTimestamp' | 'compl
 export type VisionTest = z.infer<typeof VisionTestSchema>;
 export type UserData = z.infer<typeof UserDataSchema>;
 
+/** Whether two records are of one sitting: no two tests of an eye start in the same millisecond */
+const isSameTest = (a: VisionTest, b: VisionTest): boolean =>
+  a.leftEye.startedTimestamp === b.leftEye.startedTimestamp &&
+  a.rightEye.startedTimestamp === b.rightEye.startedTimestamp;
+
+const sortMostRecentFirst = (tests: VisionTest[]): VisionTest[] =>
+  tests.sort(
+    (a, b) =>
+      Math.max(b.leftEye.completedTimestamp, b.rightEye.completedTimestamp) -
+      Math.max(a.leftEye.completedTimestamp, a.rightEye.completedTimestamp)
+  );
+
 /**
- * Utility class for managing vision test data in firebase storage
+ * Utility class for managing vision test data in firebase storage.
+ *
+ * Every write here replaces the user's whole document, so every write is a transaction. Offline,
+ * `setDoc` would wait in memory instead of failing, then land later and erase whatever a transaction
+ * had saved in between. A transaction needs the server, so offline it rejects after a few attempts.
  */
 export class EyeDataStorage {
   private static async getUserUID(): Promise<string> {
@@ -65,12 +81,30 @@ export class EyeDataStorage {
 
   private static async storeUserData(userData: UserData): Promise<void> {
     const userDataDocRef = await this.getUserDataDocRef(userData.userId);
-    userData.testResults.sort(
-      (a, b) =>
-        Math.max(b.leftEye.completedTimestamp, b.rightEye.completedTimestamp) -
-        Math.max(a.leftEye.completedTimestamp, a.rightEye.completedTimestamp)
-    );
-    await setDoc(userDataDocRef, userData);
+    sortMostRecentFirst(userData.testResults);
+    await runTransaction(db, async transaction => {
+      transaction.set(userDataDocRef, userData);
+    });
+  }
+
+  /**
+   * Changes the current user's document from what the server holds at that moment, creating it if
+   * missing. An `update` that returns what it was given writes nothing.
+   */
+  private static async updateCurrentUserData(
+    update: (current: UserData) => UserData
+  ): Promise<UserData> {
+    const userId = await this.getUserUID();
+    const userDataDocRef = await this.getUserDataDocRef(userId);
+    return runTransaction(db, async transaction => {
+      const userDataDoc = await transaction.get(userDataDocRef);
+      const current: UserData = userDataDoc.exists()
+        ? UserDataSchema.parse(userDataDoc.data())
+        : { userId, testResults: [] };
+      const next = update(current);
+      if (next !== current || !userDataDoc.exists()) transaction.set(userDataDocRef, next);
+      return next;
+    });
   }
 
   public static async getCurrentUserData(): Promise<UserData> {
@@ -80,12 +114,7 @@ export class EyeDataStorage {
     if (userDataDoc.exists()) {
       return UserDataSchema.parse(userDataDoc.data());
     } else {
-      const emptyUserData: UserData = {
-        userId,
-        testResults: [],
-      };
-      await this.storeUserData(emptyUserData);
-      return emptyUserData;
+      return this.updateCurrentUserData(current => current);
     }
   }
 
@@ -118,18 +147,8 @@ export class EyeDataStorage {
    * Get all vision tests from storage, sorted by most recent first
    */
   static async getAllTests(): Promise<VisionTest[]> {
-    try {
-      const userData = await this.getCurrentUserData();
-      return userData.testResults.sort(
-        (a, b) =>
-          Math.max(b.leftEye.completedTimestamp, b.rightEye.completedTimestamp) -
-          Math.max(a.leftEye.completedTimestamp, a.rightEye.completedTimestamp)
-      );
-    } catch (error) {
-      console.error('Error reading vision test data from firebase:', error);
-    }
-
-    return [];
+    const userData = await this.getCurrentUserData();
+    return sortMostRecentFirst(userData.testResults);
   }
 
   static async getAllLuxDevices(): Promise<LuxDevice[]> {
@@ -143,27 +162,27 @@ export class EyeDataStorage {
   }
 
   static async saveLuxDevice(luxDevice: LuxDevice): Promise<void> {
-    const userData = await this.getCurrentUserData();
-    userData.luxDevices = userData.luxDevices || [];
-    if (userData.luxDevices.some(device => device.id === luxDevice.id)) {
-      console.log('Lux device already exists, updating...');
-      const existingDeviceIndex = userData.luxDevices.findIndex(
-        device => device.id === luxDevice.id
-      );
-      userData.luxDevices[existingDeviceIndex] = luxDevice;
-    } else {
-      console.log('Lux device does not exist, adding new...');
-      userData.luxDevices.push(luxDevice);
-    }
-    await this.storeUserData(userData);
+    await this.updateCurrentUserData(current => {
+      const luxDevices = current.luxDevices ?? [];
+      const isKnown = luxDevices.some(device => device.id === luxDevice.id);
+      return {
+        ...current,
+        luxDevices: isKnown
+          ? luxDevices.map(device => (device.id === luxDevice.id ? luxDevice : device))
+          : [...luxDevices, luxDevice],
+      };
+    });
   }
 
   static async deleteLuxDevice(luxDeviceId: string): Promise<void> {
-    const userData = await this.getCurrentUserData();
-    if (userData.luxDevices) {
-      userData.luxDevices = userData.luxDevices.filter(device => device.id !== luxDeviceId);
-      await this.storeUserData(userData);
-    }
+    await this.updateCurrentUserData(current =>
+      current.luxDevices
+        ? {
+            ...current,
+            luxDevices: current.luxDevices.filter(device => device.id !== luxDeviceId),
+          }
+        : current
+    );
   }
 
   /**
@@ -175,34 +194,28 @@ export class EyeDataStorage {
   }
 
   /**
-   * Save a complete vision test (both eyes)
+   * Save a complete vision test (both eyes). Resolves only once the server has it, and rejects
+   * otherwise; calling it again with the same test never stores that test twice.
    */
   static async saveTest(test: VisionTest): Promise<void> {
-    try {
-      const userData = await this.getCurrentUserData();
-      userData.testResults.push(test);
-      await this.storeUserData(userData);
-
-      console.log('Saved vision test:', test);
-    } catch (error) {
-      console.error('Error saving vision test to localStorage:', error);
-    }
+    await this.updateCurrentUserData(current =>
+      // An earlier attempt can have been stored with only its reply lost
+      current.testResults.some(saved => isSameTest(saved, test))
+        ? current
+        : { ...current, testResults: sortMostRecentFirst([...current.testResults, test]) }
+    );
   }
 
   /**
    * Clear all test data
    */
   static async clearAllData(): Promise<void> {
-    try {
-      const userId = await this.getUserUID();
-      const emptyUserData: UserData = {
-        userId,
-        testResults: [],
-      };
-      await this.storeUserData(emptyUserData);
-      console.log('Cleared all test data');
-    } catch (error) {
-      console.error('Error clearing all test data:', error);
-    }
+    const userId = await this.getUserUID();
+    const emptyUserData: UserData = {
+      userId,
+      testResults: [],
+    };
+    await this.storeUserData(emptyUserData);
+    console.log('Cleared all test data');
   }
 }
