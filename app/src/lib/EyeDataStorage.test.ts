@@ -5,15 +5,13 @@ import { EyeDataStorage, EyeTestResultSchema, type VisionTest } from './EyeDataS
 const server = vi.hoisted(() => ({ data: undefined as unknown, isDown: false }));
 
 vi.mock('../firebase.ts', () => ({ auth: { currentUser: { uid: 'test-user' } }, db: {} }));
+// No `setDoc`, so a storage method that calls it fails here: offline it queues a stale copy of the
+// whole document, which lands later over newer data.
 vi.mock('firebase/firestore', () => ({
   doc: () => ({}),
   getDoc: async () => {
     if (server.isDown) throw new Error('unavailable');
     return { exists: () => server.data !== undefined, data: () => server.data };
-  },
-  setDoc: async (_ref: unknown, data: unknown) => {
-    if (server.isDown) throw new Error('unavailable');
-    server.data = data;
   },
   runTransaction: async (_db: unknown, update: (transaction: unknown) => Promise<unknown>) => {
     if (server.isDown) throw new Error('unavailable');
@@ -102,5 +100,35 @@ describe('EyeDataStorage', () => {
     await expect(EyeDataStorage.saveTest(EARLIER)).rejects.toThrow('unavailable');
     await expect(EyeDataStorage.getAllTests()).rejects.toThrow('unavailable');
     await expect(EyeDataStorage.clearAllData()).rejects.toThrow('unavailable');
+    await expect(EyeDataStorage.saveLuxDevice(LUX_DEVICES[0])).rejects.toThrow('unavailable');
+  });
+
+  it("creates a new user's document on first read", async () => {
+    const empty = { userId: 'test-user', testResults: [] };
+    expect(await EyeDataStorage.getCurrentUserData()).toEqual(empty);
+    expect(server.data).toEqual(empty);
+  });
+
+  it('adds, renames and deletes a lux device without touching the tests', async () => {
+    const withLuxDevices = (luxDevices: { id: string; deviceName: string }[]) => ({
+      userId: 'test-user',
+      testResults: [EARLIER],
+      luxDevices,
+    });
+    const phone = { id: 'phone', deviceName: 'Phone' };
+    server.data = withLuxDevices(LUX_DEVICES);
+
+    await EyeDataStorage.saveLuxDevice(phone);
+    expect(server.data).toEqual(withLuxDevices([...LUX_DEVICES, phone]));
+    await EyeDataStorage.saveLuxDevice({ id: 'lux', deviceName: 'New name' });
+    expect(server.data).toEqual(withLuxDevices([{ id: 'lux', deviceName: 'New name' }, phone]));
+    await EyeDataStorage.deleteLuxDevice('lux');
+    expect(server.data).toEqual(withLuxDevices([phone]));
+  });
+
+  it('clears every test', async () => {
+    server.data = { userId: 'test-user', testResults: [EARLIER] };
+    await EyeDataStorage.clearAllData();
+    expect(server.data).toEqual({ userId: 'test-user', testResults: [] });
   });
 });
