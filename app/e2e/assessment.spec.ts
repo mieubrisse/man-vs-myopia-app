@@ -13,6 +13,10 @@ const LETTER_HEIGHT_CM = '15'; // Of the 600px calibration letter, so 40 px/cm
 const VIEWING_CONFIGURATION_NAME = 'E2E desk';
 const NOTES = 'Taken by the end-to-end suite';
 
+const FIRESTORE_COMMIT_URL = /\/documents:commit/;
+// Firestore makes five attempts, further apart each time, before it reports a failure.
+const FAILED_SAVE_TIMEOUT_MS = 45_000;
+
 const DIRECTIONS = Object.keys(orientationToRotation);
 
 /**
@@ -69,7 +73,7 @@ const expectEyeResult = async (
   );
 };
 
-test('a new user signs up, calibrates, tests both eyes and finds the result saved', async ({
+test('a new user signs up, calibrates, tests both eyes, retries a failed save and finds one result', async ({
   page,
 }) => {
   await installSpeechStub(page);
@@ -107,11 +111,22 @@ test('a new user signs up, calibrates, tests both eyes and finds the result save
   await startRightEye.click();
   const rightLetters = await answerEyeTest(page, RIGHT_EYE_ACUITY_LOGMAR, notes);
 
+  // The save fails as it would offline: the app must say so, and keep the test for another try.
+  await page.route(FIRESTORE_COMMIT_URL, route => route.abort('internetdisconnected'));
   await notes.fill(NOTES);
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('heading', { name: 'Assessment Complete' })).toBeVisible();
+  await expect(page.getByText('This assessment was not saved.')).toBeVisible({
+    timeout: FAILED_SAVE_TIMEOUT_MS,
+  });
+  await expectEyeResult(page, 'Left', LEFT_EYE_ACUITY_LOGMAR, leftLetters);
 
-  // A full page load, because the app says "Assessment Complete" even when saving failed.
+  await page.unroute(FIRESTORE_COMMIT_URL);
+  await page.getByRole('button', { name: 'Try saving again' }).click();
+  await expect(page.getByText('This assessment is saved in your results.')).toBeVisible();
+  await expect(page.getByText('This assessment was not saved.')).toBeHidden();
+
+  // A full page load, so that the result comes from storage.
   await page.goto('/app/results');
   await expect(page.locator('.test-card')).toHaveCount(1);
   await expect(page.locator('.test-metadata')).toHaveText(

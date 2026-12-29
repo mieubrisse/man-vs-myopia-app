@@ -1,7 +1,30 @@
-import { describe, expect, it, vi } from 'vitest';
-import { EyeTestResultSchema } from './EyeDataStorage';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { EyeDataStorage, EyeTestResultSchema, type VisionTest } from './EyeDataStorage';
 
-vi.mock('../firebase.ts', () => ({ auth: {}, db: {} }));
+// Stands in for the server's copy of the user's document
+const server = vi.hoisted(() => ({ data: undefined as unknown, isDown: false }));
+
+vi.mock('../firebase.ts', () => ({ auth: { currentUser: { uid: 'test-user' } }, db: {} }));
+vi.mock('firebase/firestore', () => ({
+  doc: () => ({}),
+  getDoc: async () => {
+    if (server.isDown) throw new Error('unavailable');
+    return { exists: () => server.data !== undefined, data: () => server.data };
+  },
+  setDoc: async (_ref: unknown, data: unknown) => {
+    if (server.isDown) throw new Error('unavailable');
+    server.data = data;
+  },
+  runTransaction: async (_db: unknown, update: (transaction: unknown) => Promise<unknown>) => {
+    if (server.isDown) throw new Error('unavailable');
+    return update({
+      get: async () => ({ exists: () => server.data !== undefined, data: () => server.data }),
+      set: (_ref: unknown, data: unknown) => {
+        server.data = data;
+      },
+    });
+  },
+}));
 
 const OLDEST_FORM = {
   logMARScore: -0.29,
@@ -29,5 +52,55 @@ describe('EyeTestResultSchema', () => {
       ],
     };
     expect(EyeTestResultSchema.parse(result)).toEqual(result);
+  });
+});
+
+const testStartedAt = (startedTimestamp: number): VisionTest => {
+  const eye = { ...OLDEST_FORM, startedTimestamp, completedTimestamp: startedTimestamp + 1000 };
+  return {
+    leftEye: eye,
+    rightEye: eye,
+    viewingConfigurationName: 'Desk',
+    distanceCentimeters: 300,
+    pixelsPerCm: 40,
+  };
+};
+
+describe('EyeDataStorage', () => {
+  const EARLIER = testStartedAt(1_000_000);
+  const LATER = testStartedAt(2_000_000);
+  const LUX_DEVICES = [{ id: 'lux', deviceName: 'Meter' }];
+
+  beforeEach(() => {
+    server.data = undefined;
+    server.isDown = false;
+  });
+
+  it("saves a new user's first test", async () => {
+    await EyeDataStorage.saveTest(EARLIER);
+    expect(server.data).toEqual({ userId: 'test-user', testResults: [EARLIER] });
+  });
+
+  it('adds a test, most recent first, and keeps the rest of the document', async () => {
+    server.data = { userId: 'test-user', testResults: [EARLIER], luxDevices: LUX_DEVICES };
+    await EyeDataStorage.saveTest(LATER);
+    expect(server.data).toEqual({
+      userId: 'test-user',
+      testResults: [LATER, EARLIER],
+      luxDevices: LUX_DEVICES,
+    });
+  });
+
+  it('stores a test once when it is saved again', async () => {
+    await EyeDataStorage.saveTest(EARLIER);
+    await EyeDataStorage.saveTest(EARLIER);
+    expect(server.data).toEqual({ userId: 'test-user', testResults: [EARLIER] });
+  });
+
+  it('tells its caller when the server cannot be reached', async () => {
+    server.isDown = true;
+    await expect(EyeDataStorage.saveTest(EARLIER)).rejects.toThrow('unavailable');
+    await expect(EyeDataStorage.getAllTests()).rejects.toThrow('unavailable');
+    await expect(EyeDataStorage.clearAllData()).rejects.toThrow('unavailable');
   });
 });

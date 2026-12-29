@@ -1,4 +1,4 @@
-import { doc, DocumentReference, getDoc, setDoc } from 'firebase/firestore';
+import { doc, DocumentReference, getDoc, runTransaction, setDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase.ts';
 import { assertNotNull } from './utils.ts';
 import { z } from 'zod';
@@ -49,6 +49,18 @@ export type EyeTestMeasurement = Omit<EyeTestResult, 'startedTimestamp' | 'compl
 export type VisionTest = z.infer<typeof VisionTestSchema>;
 export type UserData = z.infer<typeof UserDataSchema>;
 
+/** Whether two records are of one sitting: no two tests of an eye start in the same millisecond */
+const isSameTest = (a: VisionTest, b: VisionTest): boolean =>
+  a.leftEye.startedTimestamp === b.leftEye.startedTimestamp &&
+  a.rightEye.startedTimestamp === b.rightEye.startedTimestamp;
+
+const sortMostRecentFirst = (tests: VisionTest[]): VisionTest[] =>
+  tests.sort(
+    (a, b) =>
+      Math.max(b.leftEye.completedTimestamp, b.rightEye.completedTimestamp) -
+      Math.max(a.leftEye.completedTimestamp, a.rightEye.completedTimestamp)
+  );
+
 /**
  * Utility class for managing vision test data in firebase storage
  */
@@ -65,11 +77,7 @@ export class EyeDataStorage {
 
   private static async storeUserData(userData: UserData): Promise<void> {
     const userDataDocRef = await this.getUserDataDocRef(userData.userId);
-    userData.testResults.sort(
-      (a, b) =>
-        Math.max(b.leftEye.completedTimestamp, b.rightEye.completedTimestamp) -
-        Math.max(a.leftEye.completedTimestamp, a.rightEye.completedTimestamp)
-    );
+    sortMostRecentFirst(userData.testResults);
     await setDoc(userDataDocRef, userData);
   }
 
@@ -118,18 +126,8 @@ export class EyeDataStorage {
    * Get all vision tests from storage, sorted by most recent first
    */
   static async getAllTests(): Promise<VisionTest[]> {
-    try {
-      const userData = await this.getCurrentUserData();
-      return userData.testResults.sort(
-        (a, b) =>
-          Math.max(b.leftEye.completedTimestamp, b.rightEye.completedTimestamp) -
-          Math.max(a.leftEye.completedTimestamp, a.rightEye.completedTimestamp)
-      );
-    } catch (error) {
-      console.error('Error reading vision test data from firebase:', error);
-    }
-
-    return [];
+    const userData = await this.getCurrentUserData();
+    return sortMostRecentFirst(userData.testResults);
   }
 
   static async getAllLuxDevices(): Promise<LuxDevice[]> {
@@ -175,34 +173,37 @@ export class EyeDataStorage {
   }
 
   /**
-   * Save a complete vision test (both eyes)
+   * Save a complete vision test (both eyes). Resolves only once the server has it, and rejects
+   * otherwise; calling it again with the same test never stores that test twice.
+   *
+   * It is a transaction because `setDoc` never settles while offline: it queues the write in memory
+   * and waits. A transaction needs the server, so it rejects after a few attempts.
    */
   static async saveTest(test: VisionTest): Promise<void> {
-    try {
-      const userData = await this.getCurrentUserData();
-      userData.testResults.push(test);
-      await this.storeUserData(userData);
-
-      console.log('Saved vision test:', test);
-    } catch (error) {
-      console.error('Error saving vision test to localStorage:', error);
-    }
+    const userId = await this.getUserUID();
+    const userDataDocRef = await this.getUserDataDocRef(userId);
+    await runTransaction(db, async transaction => {
+      const userDataDoc = await transaction.get(userDataDocRef);
+      const userData: UserData = userDataDoc.exists()
+        ? UserDataSchema.parse(userDataDoc.data())
+        : { userId, testResults: [] };
+      // An earlier attempt can have been stored with only its reply lost
+      if (userData.testResults.some(saved => isSameTest(saved, test))) return;
+      const testResults = sortMostRecentFirst([...userData.testResults, test]);
+      transaction.set(userDataDocRef, { ...userData, testResults });
+    });
   }
 
   /**
    * Clear all test data
    */
   static async clearAllData(): Promise<void> {
-    try {
-      const userId = await this.getUserUID();
-      const emptyUserData: UserData = {
-        userId,
-        testResults: [],
-      };
-      await this.storeUserData(emptyUserData);
-      console.log('Cleared all test data');
-    } catch (error) {
-      console.error('Error clearing all test data:', error);
-    }
+    const userId = await this.getUserUID();
+    const emptyUserData: UserData = {
+      userId,
+      testResults: [],
+    };
+    await this.storeUserData(emptyUserData);
+    console.log('Cleared all test data');
   }
 }
