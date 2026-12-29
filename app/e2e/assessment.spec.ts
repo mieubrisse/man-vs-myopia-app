@@ -1,5 +1,4 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { orientationToRotation } from '../src/components/LandoltCOptotype.tsx';
 import { MAXIMUM_LETTERS_PER_EYE } from '../src/lib/AssessmentStopping.ts';
 import { installSpeechStub } from './speechStub.ts';
 
@@ -10,6 +9,8 @@ const RIGHT_EYE_ACUITY_LOGMAR = 0.5;
 const ACUITY_TOLERANCE_LOGMAR = 0.1;
 
 const LETTER_HEIGHT_CM = '15'; // Of the 600px calibration letter, so 40 px/cm
+const PIXELS_PER_CM = 40;
+const VIEWING_DISTANCE_CM = 300;
 const VIEWING_CONFIGURATION_NAME = 'E2E desk';
 const NOTES = 'Taken by the end-to-end suite';
 
@@ -17,18 +18,54 @@ const FIRESTORE_COMMIT_URL = /\/documents:commit/;
 // Firestore makes five attempts, further apart each time, before it reports a failure.
 const FAILED_SAVE_TIMEOUT_MS = 45_000;
 
-const DIRECTIONS = Object.keys(orientationToRotation);
+// Where each compass direction lies on the screen, in degrees clockwise from the right-hand side.
+// The app has a table of its own, which is left out here on purpose: sharing it would hide its faults.
+const SCREEN_ANGLES: Record<string, number> = {
+  EAST: 0,
+  SOUTHEAST: 45,
+  SOUTH: 90,
+  SOUTHWEST: 135,
+  WEST: 180,
+  NORTHWEST: 225,
+  NORTH: 270,
+  NORTHEAST: 315,
+};
+const DIRECTIONS = Object.keys(SCREEN_ANGLES);
 
-/**
- * The direction the current letter's gap points: the rotation it is drawn with, looked up in the
- * app's own table. A wrong entry in that table, or a letter drawn at the wrong size, goes unseen.
- */
-const readCurrentDirection = async (page: Page): Promise<string> => {
-  const transform = await page.locator('.letter.current svg path').getAttribute('transform');
-  const rotation = Number(transform?.match(/^rotate\((\d+) /)?.[1]);
-  const direction = DIRECTIONS.find(name => orientationToRotation[name] === rotation);
-  if (!direction) throw new Error(`No direction has the letter's transform "${transform}"`);
-  return direction;
+/** The direction the current letter's gap points and its height, both measured from the drawn shape. */
+const measureCurrentLetter = async (page: Page) => {
+  const { heightPx, gaps } = await page
+    .locator('.letter.current svg path')
+    .evaluate((path: SVGPathElement, screenAngles) => {
+      const toScreen = path.getScreenCTM()!;
+      // The box before rotation, since a box around a letter turned by 45 degrees is taller than it.
+      const box = path.getBBox();
+      const heightPx = box.height * Math.hypot(toScreen.c, toScreen.d);
+
+      // The ring's stroke is a fifth of the letter's height, so its middle lies at two fifths.
+      const isInk = (degrees: number) => {
+        const radians = (degrees * Math.PI) / 180;
+        const x = toScreen.e + 0.4 * heightPx * Math.cos(radians);
+        const y = toScreen.f + 0.4 * heightPx * Math.sin(radians);
+        return path.isPointInFill(new DOMPoint(x, y).matrixTransform(toScreen.inverse()));
+      };
+      const gaps = Object.keys(screenAngles).filter(name => !isInk(screenAngles[name]));
+      return { heightPx, gaps };
+    }, SCREEN_ANGLES);
+  expect(gaps, 'directions in which the letter has a gap').toHaveLength(1);
+  return { direction: gaps[0], heightPx };
+};
+
+/** A letter of LogMAR 0 is 5 arcminutes tall to the eye, and each LogMAR makes it ten times taller. */
+const expectHeightForLogMAR = (heightPx: number, logMAR: number) => {
+  const angleRadians = ((5 / 60) * 10 ** logMAR * Math.PI) / 180;
+  const expectedPx = 2 * VIEWING_DISTANCE_CM * Math.tan(angleRadians / 2) * PIXELS_PER_CM;
+  // The app draws whole pixels, and its label is rounded to 0.001 LogMAR, about 0.12% of the height.
+  const tolerancePx = 0.51 + 0.0012 * expectedPx;
+  expect(
+    Math.abs(heightPx - expectedPx),
+    `LogMAR ${logMAR} drawn ${heightPx}px tall, not ${expectedPx}px`
+  ).toBeLessThanOrEqual(tolerancePx);
 };
 
 /** Answers letters aloud until the app ends this eye's test; returns how many it read correctly. */
@@ -37,9 +74,11 @@ const answerEyeTest = async (page: Page, acuityLogMAR: number, nextScreen: Locat
 
   let correct = 0;
   for (let answered = 1; answered <= MAXIMUM_LETTERS_PER_EYE; answered++) {
-    const direction = await readCurrentDirection(page);
+    const { direction, heightPx } = await measureCurrentLetter(page);
     const sizeText = await page.getByText(/^LogMAR: /).innerText();
-    const canRead = Number(sizeText.replace('LogMAR: ', '')) >= acuityLogMAR;
+    const logMAR = Number(sizeText.replace('LogMAR: ', ''));
+    expectHeightForLogMAR(heightPx, logMAR);
+    const canRead = logMAR >= acuityLogMAR;
     const wrongDirection = DIRECTIONS[(DIRECTIONS.indexOf(direction) + 1) % DIRECTIONS.length];
 
     await page.evaluate(
@@ -94,7 +133,7 @@ test('a new user signs up, calibrates, tests both eyes, retries a failed save an
 
   await page.getByRole('button', { name: 'Viewing Configurations' }).click();
   await page.getByLabel('Configuration Name').fill(VIEWING_CONFIGURATION_NAME);
-  await page.getByLabel('Distance (centimeters)').fill('300');
+  await page.getByLabel('Distance (centimeters)').fill(String(VIEWING_DISTANCE_CM));
   await page.getByRole('button', { name: 'Add Configuration' }).click();
   await expect(page.getByRole('heading', { name: VIEWING_CONFIGURATION_NAME })).toBeVisible();
   await page.getByRole('button', { name: '← Home' }).click();
