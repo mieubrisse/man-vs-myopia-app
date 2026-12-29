@@ -15,7 +15,10 @@ const NOTES = 'Taken by the end-to-end suite';
 
 const DIRECTIONS = Object.keys(orientationToRotation);
 
-/** The direction the current letter's gap points, read from the picture as a user would. */
+/**
+ * The direction the current letter's gap points: the rotation it is drawn with, looked up in the
+ * app's own table. A wrong entry in that table, or a letter drawn at the wrong size, goes unseen.
+ */
 const readCurrentDirection = async (page: Page): Promise<string> => {
   const transform = await page.locator('.letter.current svg path').getAttribute('transform');
   const rotation = Number(transform?.match(/^rotate\((\d+) /)?.[1]);
