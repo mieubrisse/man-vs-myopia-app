@@ -53,6 +53,25 @@ jobs:
         if: steps.scope.outputs.is_relevant == 'true'
         run: make check
 
+      - uses: actions/setup-java@v6
+        if: steps.scope.outputs.is_relevant == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # In this job and not one of its own, because the ruleset requires this one.
+      - name: make e2e
+        if: steps.scope.outputs.is_relevant == 'true'
+        run: make e2e
+
+      - name: Keep the trace of a failed end-to-end run
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-results
+          path: app/e2e-results/
+          if-no-files-found: ignore
+
   # Not required by the ruleset: proves firestore.rules and scripts/read-acuity-history.sh against
   # the Firebase emulators, which need Java. It runs on every change, since the rules it tests ship
   # by hand rather than on merge (AGENTS.md, "Firestore rules do not deploy on merge").

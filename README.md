@@ -22,6 +22,8 @@ npx firebase-tools emulators:start   # Auth :9099, Firestore :8080; needs Java
 npm run dev                          # in a second terminal
 ```
 
+Or run the whole flow unattended, with a simulated user in a headless browser: `make e2e`.
+
 Contributing, checks and the deploy path are in [`AGENTS.md`](AGENTS.md).
 
 A personal tool built for one person's n=1 experiment. Not medical advice.
