@@ -45,6 +45,12 @@ To click through the app locally: `npx firebase-tools emulators:start` in `app/`
 5. **Verify it landed.** The `Verify production deploy` workflow runs on every push to `main`: it builds the commit and waits until production serves a byte-identical `index.html` (Vite names assets by content hash) at both `/` and the deep link `/login`, and answers a missing asset with a 404; then it checks every asset loads. Green therefore proves routing as well as the bundle, so it is meaningful for a change to `app/vercel.json` or a revert of one, which leaves `index.html` unchanged. Read its result with `gh run list --workflow verify-production.yml --branch main`. Locally: `make build && scripts/verify-production-deploy.sh`. This relies on CI and Vercel producing the same bundle, which holds while the build reads no Vercel-only environment variables; adding a `VITE_*` variable on Vercel would make every verify time out.
 6. **Roll back by revert.** `git revert <sha>` (with `-m 1` when it is a merge commit) on a new branch, PR, same gates, merge; the verify workflow then confirms production serves the reverted build. No special access needed.
 
+## When a deploy fails or the live site misbehaves
+
+On Kevin's factory box, `vercel-read` shows what Vercel knows, with no login: `vercel-read deployments` lists the newest deployments with their state and error and `vercel-read build-log` prints the newest one's build log. `vercel-read --help` has the rest, page requests included. It only reads: to deploy again, merge. The site is static, with no server functions, so an error in the app itself shows in the browser and not in these logs.
+
+This repo is public and the logs are not. Say in a pull request or an issue what a log told you, in your own words, and never paste its lines: they can hold a visitor's address or data.
+
 ## Firestore rules do not deploy on merge
 
 Vercel ships the site only. `app/firestore.rules` and `app/firestore.indexes.json` reach production only when someone with credentials for the Firebase project `myopia-data-streams` deploys them, and today that is Kevin alone. On 2026-10-31 production was found enforcing rules ten days older than the repo's, granting a former contractor access to every user's document, because merging had looked like shipping.
