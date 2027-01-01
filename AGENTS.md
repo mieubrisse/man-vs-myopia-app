@@ -38,7 +38,7 @@ To click through the app locally: `npx firebase-tools emulators:start` in `app/`
 
 ## Shipping a change
 
-1. Branch in a worktree, open a PR. Vercel builds a preview for every push.
+1. Branch in a worktree, open a PR. Vercel builds a preview for every push; the PR's `Vercel` check links to its deployment page, which needs a Vercel login, as the preview itself does. Vercel leaves no comment with the link: `github.silent` in `app/vercel.json` turns its comments off, because agents open PRs as Kevin and GitHub mails him every comment on them.
 2. The `main` ruleset requires the `check` and `firestore-rules` jobs green, a pull request, no force-push and no deletion. Merge with `gh pr merge --merge`. `gh` acts as Kevin, the repo admin, so an agent could edit or disable the ruleset: never do it, and never pass `--admin`. A blocked merge is the signal, not an obstacle.
 3. Before merging, have an agent that did not write the change review the diff in a fresh context. GitHub cannot enforce this yet: agents and Kevin share one account and GitHub forbids approving your own PR (identity work is Linear project P-KEV-24).
 4. **Merge is the deploy.** Vercel ships `main` to https://man-vs-myopia-app.vercel.app, usually within a minute.
